@@ -22,6 +22,8 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.InputMap;
+import javax.swing.ActionMap;
 import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -276,34 +278,35 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    * 下拉展开时确认并收起，已收起时交给默认按钮，保持原有交互。</p>
    */
   private void installEnterConfirm(JComboBox<BranchOption> combo, JTextField editor) {
-    // 上下键不能用 selectNext/selectPrevious：它们会 setSelectedItem，
-    // 把编辑器里的 "de" 直接替成候选全名，随后文档事件重建 model 又把弹层关掉。
-    // 所以自己移动 selectedIndex，再把文本恢复成用户输入。
-    combo.getActionMap().put("gitlabplus.nextBranch", new AbstractAction() {
+    // Enter 走 JTextField 内建的 notify-field-accept：只要不覆盖它，actionPerformed 必定触发。
+    // 之前的 InputMap put 收不到任何回调（idea.log 无 confirm branch 记录），
+    // 因为改的是可被 LAF 替换的共享 UIResource InputMap。
+    editor.addActionListener(event -> confirmBranch(combo, editor));
+
+    // 上下键默认未被消费，用【独立实例】的 InputMap/ActionMap 覆盖，不回写共享对象。
+    InputMap keys = new InputMap();
+    keys.setParent(editor.getInputMap(JComponent.WHEN_FOCUSED));
+    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "gitlabplus.nextBranch");
+    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "gitlabplus.prevBranch");
+    editor.setInputMap(JComponent.WHEN_FOCUSED, keys);
+
+    ActionMap actions = new ActionMap();
+    actions.setParent(editor.getActionMap());
+    actions.put("gitlabplus.nextBranch", new AbstractAction() {
       @Override
       public void actionPerformed(ActionEvent event) {
         moveBranch(combo, editor, 1);
       }
     });
-    combo.getActionMap().put("gitlabplus.prevBranch", new AbstractAction() {
+    actions.put("gitlabplus.prevBranch", new AbstractAction() {
       @Override
       public void actionPerformed(ActionEvent event) {
         moveBranch(combo, editor, -1);
       }
     });
-    editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "gitlabplus.nextBranch");
-    editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "gitlabplus.prevBranch");
-
-    combo.getActionMap().put("gitlabplus.confirmBranch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent event) {
-        confirmBranch(combo, editor);
-      }
-    });
-    editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "gitlabplus.confirmBranch");
+    editor.setActionMap(actions);
+    LOG.info("branch input bindings installed: combo=" + System.identityHashCode(combo)
+             + " editor=" + editor.getClass().getSimpleName());
   }
 
   /**
