@@ -22,8 +22,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
-import javax.swing.InputMap;
-import javax.swing.ActionMap;
 import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -279,34 +277,27 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    */
   private void installEnterConfirm(JComboBox<BranchOption> combo, JTextField editor) {
     // Enter 走 JTextField 内建的 notify-field-accept：只要不覆盖它，actionPerformed 必定触发。
-    // 之前的 InputMap put 收不到任何回调（idea.log 无 confirm branch 记录），
-    // 因为改的是可被 LAF 替换的共享 UIResource InputMap。
     editor.addActionListener(event -> confirmBranch(combo, editor));
 
-    // 上下键默认未被消费，用【独立实例】的 InputMap/ActionMap 覆盖，不回写共享对象。
-    InputMap keys = new InputMap();
-    keys.setParent(editor.getInputMap(JComponent.WHEN_FOCUSED));
-    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "gitlabplus.nextBranch");
-    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "gitlabplus.prevBranch");
-    editor.setInputMap(JComponent.WHEN_FOCUSED, keys);
-
-    ActionMap actions = new ActionMap();
-    actions.setParent(editor.getActionMap());
-    actions.put("gitlabplus.nextBranch", new AbstractAction() {
+    // ↑↓ 用 KeyListener：
+    // 1) LAF 自己的上下键处理是挂在 combo 上的 KeyListener，焦点在编辑器时收不到；
+    // 2) InputMap put 在本项目环境多轮实测从未触发（改为独立实例也不行）。
+    // 上下键未被 JTextField 的默认绑定消费，装上 KeyListener 能稳定收到。
+    editor.addKeyListener(new java.awt.event.KeyAdapter() {
       @Override
-      public void actionPerformed(ActionEvent event) {
-        moveBranch(combo, editor, 1);
+      public void keyPressed(java.awt.event.KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.VK_DOWN) {
+          moveBranch(combo, editor, 1);
+          event.consume();
+        }
+        else if (event.getKeyCode() == KeyEvent.VK_UP) {
+          moveBranch(combo, editor, -1);
+          event.consume();
+        }
       }
     });
-    actions.put("gitlabplus.prevBranch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent event) {
-        moveBranch(combo, editor, -1);
-      }
-    });
-    editor.setActionMap(actions);
     LOG.info("branch input bindings installed: combo=" + System.identityHashCode(combo)
-             + " editor=" + editor.getClass().getSimpleName());
+             + " editor=" + System.identityHashCode(editor) + " " + editor.getClass().getSimpleName());
   }
 
   /**
@@ -330,14 +321,16 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
       combo.setSelectedIndex(index);
       editor.setText(typed);
       editor.setCaretPosition(Math.min(caret, typed == null ? 0 : typed.length()));
+      // 弹层是按 combo 的 selectedIndex 初始化高亮的：重建一次才能把高亮移到新位置
+      if (combo.isPopupVisible()) {
+        combo.setPopupVisible(false);
+      }
+      combo.setPopupVisible(true);
     }
     finally {
       filteringBranches = false;
     }
-    // 弹层可能已被上一次 setModel 关掉；重新打开时 LAF 会按 selectedIndex 定位高亮
-    if (!combo.isPopupVisible()) {
-      combo.showPopup();
-    }
+    LOG.info("move branch: typed=[" + typed + "] index=" + index + " count=" + count);
     updateHint();
   }
 
@@ -412,7 +405,13 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
     @Override
     public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs)
         throws BadLocationException {
-      super.replace(fb, offset, length, BranchMatcher.sanitize(text), attrs);
+      String cleaned = BranchMatcher.sanitize(text);
+      if (cleaned.isEmpty() && text != null && !text.isEmpty()) {
+        // 新文本被全部过滤（中文、全角、空白）：保持原内容不变。
+        // 直接传空串会把 length 区间的旧内容删掉，中文输入法的组合期会把已输入内容吃没。
+        return;
+      }
+      super.replace(fb, offset, length, cleaned, attrs);
     }
   }
 
@@ -438,6 +437,10 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
           && !combo.isPopupVisible() && combo.getItemCount() > 0) {
         combo.showPopup();
       }
+    }
+    catch (RuntimeException failure) {
+      // 过滤失败不能静默：吞掉异常会让下拉永远停在未过滤状态
+      LOG.error("branch filter failed", failure);
     }
     finally {
       filteringBranches = false;
