@@ -21,6 +21,15 @@ public final class MergeRequestDetails {
   public final boolean draft;
   public final boolean mergeable;
   public final boolean conflicts;
+  /**
+   * GitLab {@code detailedMergeStatus} 原值（大写，如 {@code CHECKING}、{@code MERGEABLE}）。
+   *
+   * <p>为什么要单独取：{@code mergeable=false} 既可能是"确定不可合并"，也可能是"尚未算完"
+   * （checking 被计入 unsuccessful）。需要区分时只能看这个字段。</p>
+   *
+   * <p>服务端不支持该字段（老版本 introspection 裁剪）时为空串。</p>
+   */
+  public final String detailedMergeStatus;
   public final String createdAt;
   public final String updatedAt;
 
@@ -57,6 +66,7 @@ public final class MergeRequestDetails {
     this.draft = JsonSupport.bool(node, "draft", false);
     this.mergeable = JsonSupport.bool(node, "mergeable", false);
     this.conflicts = JsonSupport.bool(node, "conflicts", false);
+    this.detailedMergeStatus = JsonSupport.string(node, "detailedMergeStatus", "");
     this.createdAt = JsonSupport.string(node, "createdAt", "");
     this.updatedAt = JsonSupport.string(node, "updatedAt", "");
     this.sourceBranch = JsonSupport.string(node, "sourceBranch", "");

@@ -7,6 +7,7 @@ import com.hakil.gitlabplus.git.PostMergeActions;
 import com.hakil.gitlabplus.model.MarkdownRenderer;
 import com.hakil.gitlabplus.model.ChangesPage;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
+import com.hakil.gitlabplus.model.MergeabilityStatus;
 import com.hakil.gitlabplus.model.MergeRequestDetails;
 import com.hakil.gitlabplus.model.ProjectMember;
 import com.hakil.gitlabplus.service.GitLabDiffService;
@@ -39,6 +40,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -55,6 +57,8 @@ public final class MergeRequestDetailPanel {
   private final Supplier<GitLabService> serviceSupplier;
   private final Supplier<String> projectPathSupplier;
   private final Runnable onDataChanged;
+  /** 详情加载成功后的回调：把最新的 mergeable 回写给列表行，避免两个快照长期不一致。 */
+  private final Consumer<MergeRequestDetails> onDetailsLoaded;
 
   private final JPanel root = new JPanel(new BorderLayout(0, 6));
   private final JLabel titleLabel = new JLabel("未选择 merge request");
@@ -83,15 +87,27 @@ public final class MergeRequestDetailPanel {
   private @Nullable String iid;
   private @Nullable MergeRequestDetails current;
   private boolean busy;
+  /**
+   * 详情请求代次。每次 load 自增，响应回 EDT 时校验；不一致则丢弃。
+   *
+   * <p>为什么必需：选中 A 后立即切到 B 时，A 的响应可能晚于 B 到达，
+   * 会把面板覆盖回 A（标题与按钮对象错位），自动重试会放大这个泄口。</p>
+   */
+  private long generation;
+  /** 可合并性计算中的退避重试次数（仅自动重试用，用户主动刷新归零）。 */
+  private int retryAttempt;
+  private @Nullable javax.swing.Timer retryTimer;
 
   public MergeRequestDetailPanel(Project project,
                                  Supplier<GitLabService> serviceSupplier,
                                  Supplier<String> projectPathSupplier,
-                                 Runnable onDataChanged) {
+                                 Runnable onDataChanged,
+                                 Consumer<MergeRequestDetails> onDetailsLoaded) {
     this.project = project;
     this.serviceSupplier = serviceSupplier;
     this.projectPathSupplier = projectPathSupplier;
     this.onDataChanged = onDataChanged;
+    this.onDetailsLoaded = onDetailsLoaded;
     this.reviewPanel = new ReviewPanel(project, serviceSupplier, projectPathSupplier);
     this.diffPanel = new DiffPanel(project, serviceSupplier, projectPathSupplier);
     this.ciPanel = new CiPanel(project, serviceSupplier, projectPathSupplier);
@@ -188,7 +204,6 @@ public final class MergeRequestDetailPanel {
 
   // ------------------------------------------------------------------ 加载与渲染
 
-  /** 加载指定 MR 的详情与时间线；iid 为 null 时清空。 */
   /**
    * Approve 可用：能批准且尚未批准。
    *
@@ -204,8 +219,22 @@ public final class MergeRequestDetailPanel {
     return userHasApproved;
   }
 
+  /** 用户入口：重置退避计数后加载。 */
   public void load(@Nullable String iid) {
+    retryAttempt = 0;
+    loadInternal(iid);
+  }
+
+  /**
+   * 实际加载。代次自增，响应回 EDT 时校验，不一致则丢弃（防旧响应覆盖新选中）。
+   *
+   * <p>退避重试也走这里，所以 {@code retryAttempt} 不在此重置。</p>
+   */
+  private void loadInternal(@Nullable String iid) {
+    cancelRetry();
     this.iid = iid;
+    generation++;
+    long requested = generation;
     if (iid == null || iid.isBlank()) {
       current = null;
       titleLabel.setText("未选择 merge request");
@@ -239,6 +268,9 @@ public final class MergeRequestDetailPanel {
         }
         boolean approvedFlag = approved;
         UIUtil.invokeLaterIfNeeded(() -> {
+          if (requested != generation) {
+            return;
+          }
           userHasApproved = approvedFlag;
           current = details;
           render(details);
@@ -246,15 +278,56 @@ public final class MergeRequestDetailPanel {
           diffPanel.load(details.iid);
           ciPanel.load(details.iid);
           setBusy(false, "就绪");
+          if (onDetailsLoaded != null) {
+            onDetailsLoaded.accept(details);
+          }
+          scheduleRetryIfPending(details);
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
+          if (requested != generation) {
+            return;
+          }
           setBusy(false, "详情加载失败");
           showError("加载详情失败", t);
         });
       }
     });
+  }
+
+  /**
+   * 可合并性仍在计算时按 1s / 2s / 4s 退避重取，最多 3 次。
+   *
+   * <p>依据：GitLab 的 detailedMergeStatus 在 CHECKING/UNCHECKED 时表示尚未算出，
+   * 此时 mergeable=false 不代表不可合并，等它算完即可。</p>
+   */
+  private void scheduleRetryIfPending(MergeRequestDetails details) {
+    if (!MergeabilityStatus.isPending(details.detailedMergeStatus)) {
+      return;
+    }
+    if (retryAttempt >= 3) {
+      statusLabel.setText(GitLabPlusBundle.message("detail.mergeability.gaveUp"));
+      return;
+    }
+    int delay = 1000 << retryAttempt;
+    retryAttempt++;
+    retryTimer = new javax.swing.Timer(delay, e -> {
+      cancelRetry();
+      if (details.iid.equals(this.iid)) {
+        loadInternal(this.iid);
+      }
+    });
+    retryTimer.setRepeats(false);
+    retryTimer.start();
+  }
+
+  /** 停掉待执行的退避重试（用户切 MR、手动刷新或面板重载时）。 */
+  private void cancelRetry() {
+    if (retryTimer != null) {
+      retryTimer.stop();
+      retryTimer = null;
+    }
   }
 
   private void render(MergeRequestDetails details) {
@@ -265,6 +338,26 @@ public final class MergeRequestDetailPanel {
     descriptionPane.setText(MarkdownRenderer.toHtml(details.description));
     descriptionPane.setCaretPosition(0);
     updateButtons();
+  }
+
+  /**
+   * 概览里的「可合并」文本。
+   *
+   * <p>GitLab 的 mergeable=false 同时覆盖「确定不可合并」与「尚未算完」，
+   * 因此有 detailedMergeStatus 时优先用它区分，避免把计算中误报为不可合并。</p>
+   */
+  private static String mergeabilityText(MergeRequestDetails d) {
+    if (MergeabilityStatus.isPending(d.detailedMergeStatus)) {
+      return GitLabPlusBundle.message("detail.mergeability.checking");
+    }
+    if (MergeabilityStatus.isConflict(d.detailedMergeStatus)) {
+      return GitLabPlusBundle.message("detail.mergeability.conflict");
+    }
+    if (MergeabilityStatus.isMergeable(d.detailedMergeStatus)) {
+      return GitLabPlusBundle.message("detail.mergeability.yes");
+    }
+    // 服务端未返回该字段（老版本）时退回旧口径
+    return (d.mergeable ? "是" : "否") + (d.conflicts ? "（有冲突）" : "");
   }
 
   private String buildOverviewHtml(MergeRequestDetails d) {
@@ -410,6 +503,10 @@ public final class MergeRequestDetailPanel {
     }
     if (details.draft) {
       return "该 merge request 仍是 Draft，需先标记为 Ready 才能合并。";
+    }
+    // 计算中优先判定：此时 conflicts 与 mergeable 都不可信（checking 恒为 false）
+    if (MergeabilityStatus.isPending(details.detailedMergeStatus)) {
+      return GitLabPlusBundle.message("detail.mergeability.pending");
     }
     if (details.conflicts) {
       return "该 merge request 存在冲突，无法合并。";

@@ -46,6 +46,8 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 
 /**
@@ -90,7 +92,9 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
   public GitLabMergePanel(Project project) {
     this.project = project;
     this.detailPanel = new MergeRequestDetailPanel(project, this::service, this::currentProjectPath,
-                                                   () -> reload(false));
+                                                   () -> reload(false),
+                                                   details -> tableModel.updateMergeable(details.iid,
+                                                                                       details.mergeable));
     buildUi();
     prefillFromSettings();
     initializing = false;
@@ -677,9 +681,17 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     private final String[] columns = {"!", "标题", "分支", "状态", "可合并", "Draft"};
     private final List<MergeRequestInfo> allRows = new ArrayList<>();
     private final List<MergeRequestInfo> visibleRows = new ArrayList<>();
+    /**
+     * 详情刷新后回写的可合并状态（iid → mergeable）。
+     *
+     * <p>列表与详情是两个独立快照：不这么用会让「刷了详情、列表还是旧值」（反之亦然）。
+     * reload 时清空，由新列表数据接管。</p>
+     */
+    private final Map<String, Boolean> mergeableOverrides = new HashMap<>();
     private String filter = "";
 
     void setRows(List<MergeRequestInfo> newRows) {
+      mergeableOverrides.clear();
       allRows.clear();
       allRows.addAll(newRows);
       refilter();
@@ -695,6 +707,25 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     void setFilter(String text) {
       filter = text == null ? "" : text;
       refilter();
+    }
+
+    /**
+     * 回写某一行的可合并状态。
+     *
+     * <p>只刷新该行（{@code fireTableRowsUpdated}），不重排不重建，
+     * 避免触发选中变更进而又把详情重新加载一次。</p>
+     */
+    void updateMergeable(String iid, boolean mergeable) {
+      if (iid == null || iid.isBlank()) {
+        return;
+      }
+      for (int i = 0; i < visibleRows.size(); i++) {
+        if (iid.equals(visibleRows.get(i).iid)) {
+          mergeableOverrides.put(iid, mergeable);
+          fireTableRowsUpdated(i, i);
+          return;
+        }
+      }
     }
 
     private void refilter() {
@@ -747,7 +778,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
         case 1 -> info.shortTitle();
         case 2 -> info.displayBranch();
         case 3 -> info.state;
-        case 4 -> info.mergeable ? "是" : "否";
+        case 4 -> mergeableOverrides.getOrDefault(info.iid, info.mergeable) ? "是" : "否";
         case 5 -> info.draft ? "是" : "";
         default -> "";
       };

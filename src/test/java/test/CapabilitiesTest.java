@@ -32,6 +32,8 @@ class CapabilitiesTest extends SuiteTestSupport {
     TestAssert.eq("老版本权限只请求 canMerge", false, oldDetails.contains("canApprove"));
     TestAssert.eq("老版本含 canMerge", true, oldDetails.contains("canMerge"));
     TestAssert.eq("详情不含 diffRefs", false, oldDetails.contains("diffRefs"));
+    TestAssert.eq("老版本不支持时不请求 detailedMergeStatus", false,
+                  oldDetails.contains("detailedMergeStatus"));
 
     // 新版本：字段齐全
     Set<String> newMr = new LinkedHashSet<>(oldMr);
@@ -48,6 +50,17 @@ class CapabilitiesTest extends SuiteTestSupport {
     TestAssert.eq("新版本含 canApprove", true, newDetails.contains("canApprove"));
     TestAssert.eq("新版本含默认合并信息", true, newDetails.contains("defaultMergeCommitMessage"));
     TestAssert.eq("新版本仍不含 diffRefs", false, newDetails.contains("diffRefs"));
+
+    // detailedMergeStatus 只用于详情：calls_gitaly，加入列表会让每行都多一次 git 检查
+    newMr.add("detailedMergeStatus");
+    String withStatus = MergeRequestCapabilities.detailsQuery(
+        new MergeRequestCapabilities.Caps(newMr, Set.of("canMerge"), true));
+    TestAssert.eq("支持时详情请求 detailedMergeStatus", true,
+                  withStatus.contains("detailedMergeStatus"));
+    TestAssert.eq("列表永不请求 detailedMergeStatus", false,
+                  MergeRequestCapabilities.listQuery(
+                      new MergeRequestCapabilities.Caps(newMr, Set.of("canMerge"), true))
+                      .contains("detailedMergeStatus"));
 
     // 列表查询按 caps 裁剪
     String oldList = MergeRequestCapabilities.listQuery(oldCaps);

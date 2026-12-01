@@ -37,7 +37,8 @@ public final class MergeRequestCapabilities {
 
   /** 详情可选字段的探测清单（按需启用）。 */
   private static final List<String> DETAIL_CANDIDATES = List.of(
-      "description", "draft", "conflicts", "createdAt", "updatedAt",
+      "description", "draft", "conflicts",
+        "detailedMergeStatus", "createdAt", "updatedAt",
       "shouldRemoveSourceBranch", "forceRemoveSourceBranch", "squashOnMerge", "squashReadOnly",
       "defaultMergeCommitMessage", "defaultSquashCommitMessage",
       "author", "assignees", "reviewers", "labels", "approvedBy", "userPermissions", "headPipeline");
