@@ -111,3 +111,28 @@ suggestion 通过 note body 传递，无独立端点：
 - 请求头 `PRIVATE-TOKEN`。账号密码对 `/api/v4/*` 与 `/api/graphql` 均返回 `401`。
 - Token 读写前执行 `trim()`。
 - 内置 GitLab 插件的凭据：账户元数据位于 `options\gitlab.xml`（`@State(name="GitLabAccounts")`），凭据键为 `CredentialAttributes("GitLab", accountId)`，值为包含 `accessToken` 的 JSON 或裸 token；读取通过平台 `PasswordSafe` 完成。
+
+## 6. 可合并状态（mergeability）
+
+| 字段 | 端点 | 取值 |
+| --- | --- | --- |
+| `MergeRequest.detailedMergeStatus` | GraphQL 单 MR 详情 | 类型 `DetailedMergeStatus`，大写枚举：`CHECKING`、`UNCHECKED`、`MERGEABLE`、`CONFLICT` |
+| `MergeRequest.mergeable` | GraphQL 单 MR 详情 | 声明 `null: false`，非空布尔，永不 null |
+| `MergeRequest.conflicts` | GraphQL 单 MR 详情 | 绑定 `cannot_be_merged?` |
+| `has_conflicts` | REST 单 MR | 仅当 `merge_status` 为 `cannot_be_merged` 时为 true |
+
+要点：
+
+- 冲突值**单数** `CONFLICT`，无复数形式。
+- `detailedMergeStatus` 的 `calls_gitaly: true`，只用于单 MR 详情查询，不加入列表查询。
+- 判定链：`merge_status` 处于 `unchecked`、`checking`、`preparing`、`cannot_be_merged_recheck` 时，冲突检查项返回 `checking`；`CheckResult#unsuccessful?` 为 `failed? || checking?`，因此 `mergeable` 解析为 `false`。**所以 `false` 可能表示「尚未算完」，不代表「确定不可合并」。**
+- 区分计算中与确定不可合并用 `detailedMergeStatus`：`CHECKING`、`UNCHECKED` 表示计算中；其余值表示已算出结论。
+- 计算中阶段 `conflicts`（GraphQL）与 `has_conflicts`（REST）都不可作为「无冲突」的肯定依据。
+- REST 单 MR 端点的 mergeability 为异步检查，需轮询获取更新后状态。
+- REST 列表端点不主动更新 `merge_status`（expensive）；需带 `?with_merge_status_recheck=true` 才请求重算，且不保证重算完成。
+
+插件侧规则：
+
+- 列表查询不请求 `detailedMergeStatus`；详情查询请求。
+- 详情返回 `CHECKING` 或 `UNCHECKED` 时，按 1s / 2s / 4s 退避重取详情，上限 3 次。
+- 所有详情响应必须做请求代次校验后才应用，防止旧响应覆盖新选中的 MR。
