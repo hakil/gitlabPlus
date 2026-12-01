@@ -225,12 +225,30 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
     installInputFilter(targetCombo, targetItems);
   }
 
+  /**
+   * 填充下拉项。
+   *
+   * <p><b>必须原地改已有 model，不要换 model 引用。</b>实测与 JDK 源码确认：
+   * {@code BasicComboPopup} 在 "model" 属性变化时会直接 {@code list.setModel(newModel)} 并 {@code hide()}，
+   * 且这个关闭不经属性事件，{@code isPopupVisible()} 变 false 却无人得知 ——
+   * 输入过滤时弹层就这样“消失”。原地 {@code removeAllElements + addElement} 不会关弹层。</p>
+   */
   private static void setItems(JComboBox<BranchOption> combo, List<BranchOption> items) {
-    DefaultComboBoxModel<BranchOption> model = new DefaultComboBoxModel<>();
-    for (BranchOption item : items) {
-      model.addElement(item);
+    if (combo.getModel() instanceof DefaultComboBoxModel<BranchOption> model) {
+      model.removeAllElements();
+      for (BranchOption item : items) {
+        model.addElement(item);
+      }
+      if (model.getSize() > 0) {
+        combo.setSelectedIndex(0);
+      }
+      return;
     }
-    combo.setModel(model);
+    DefaultComboBoxModel<BranchOption> fresh = new DefaultComboBoxModel<>();
+    for (BranchOption item : items) {
+      fresh.addElement(item);
+    }
+    combo.setModel(fresh);
   }
 
   /**
