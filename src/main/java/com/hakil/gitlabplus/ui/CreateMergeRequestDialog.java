@@ -349,25 +349,33 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    * 否则采纳当前选中项（无选中时取首项）并补全文本。</p>
    */
   private void confirmBranch(JComboBox<BranchOption> combo, JTextField editor) {
-    LOG.info("confirm branch: typed=[" + editor.getText() + "] index=" + combo.getSelectedIndex()
-             + " count=" + combo.getItemCount() + " popup=" + combo.isPopupVisible());
     String typed = editor.getText() == null ? "" : editor.getText().trim();
     int index = combo.getSelectedIndex();
-    if (index >= 0 && index < combo.getItemCount()
-        && combo.getItemAt(index) instanceof BranchOption option
-        && !option.name().equals(typed)) {
-      combo.setSelectedItem(option);
+    Object item = index >= 0 && index < combo.getItemCount() ? combo.getItemAt(index) : null;
+    String name = item instanceof BranchOption option ? option.name() : null;
+    LOG.info("confirm branch: typed=[" + typed + "] index=" + index + " name=[" + name
+             + "] count=" + combo.getItemCount() + " popup=" + combo.isPopupVisible());
+    if (name != null && !name.equals(typed)) {
+      combo.setSelectedItem(item);
       combo.hidePopup();
       updateHint();
       refreshAutoTitle();
+      LOG.info("confirm branch: adopted [" + name + "]");
       return;
     }
+    // 只有「文本已是一条完整候选名」且弹层已收起时才提交，
+    // 否则输入过程中的回车会直接把对话框提交掉（误创建）。
     if (combo.isPopupVisible()) {
       combo.hidePopup();
+      LOG.info("confirm branch: popup hidden, not submitting");
+      return;
+    }
+    if (name == null) {
       return;
     }
     JRootPane root = SwingUtilities.getRootPane(combo);
     if (root != null && root.getDefaultButton() != null) {
+      LOG.info("confirm branch: submitting via default button");
       root.getDefaultButton().doClick();
     }
   }
@@ -418,6 +426,8 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
       String text = editor.getText();
       int caret = editor.getCaretPosition();
       setItems(combo, filterItems(all, text));
+      LOG.info("filter: text=[" + text + "] all=" + (all == null ? 0 : all.size())
+               + " matched=" + combo.getItemCount());
       // setModel 之后编辑器可能被替换，重新获取再写回文本
       JTextField fresh = (JTextField) combo.getEditor().getEditorComponent();
       fresh.setText(text);
