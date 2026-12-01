@@ -45,7 +45,7 @@ import com.hakil.gitlabplus.model.BranchOption;
  * </ul>
  * 这里改用「JTextField + JPopupMenu + JList」，过滤、高亮、回车、鼠标选择全部自己掌控。</p>
  */
-final class BranchPickerField extends JPanel {
+public final class BranchPickerField extends JPanel {
 
   private final JTextField field = new JTextField();
   private final JList<BranchOption> list = new JList<>();
@@ -59,7 +59,7 @@ final class BranchPickerField extends JPanel {
   private Runnable onConfirm = () -> {
   };
 
-  BranchPickerField() {
+  public BranchPickerField() {
     super(new BorderLayout());
     add(field, BorderLayout.CENTER);
 
@@ -131,13 +131,13 @@ final class BranchPickerField extends JPanel {
   }
 
   /** 候选全量（过滤基于它）。是否弹出由输入内容决定。 */
-  void setItems(List<BranchOption> items) {
+  public void setItems(List<BranchOption> items) {
     all = items == null ? List.of() : new ArrayList<>(items);
     refilter();
   }
 
   /** 按分支名设值并同步高亮；名字为空时清空。 */
-  void setValue(String branchName) {
+  public void setValue(String branchName) {
     suppressPopup = true;
     try {
       field.setText(branchName == null ? "" : branchName);
@@ -149,25 +149,25 @@ final class BranchPickerField extends JPanel {
   }
 
   /** 当前输入的文本（已 trim）。 */
-  String value() {
+  public String value() {
     String text = field.getText();
     return text == null ? "" : text.trim();
   }
 
   /** 输入变化回调（用于刷新提示与自动标题）。 */
-  void addChangeListener(Runnable listener) {
+  public void addChangeListener(Runnable listener) {
     onChange = listener == null ? () -> {
     } : listener;
   }
 
   /** 回车且弹层已收起时的回调（通常用于触发对话框「确定」）。 */
-  void setOnConfirm(Runnable listener) {
+  public void setOnConfirm(Runnable listener) {
     onConfirm = listener == null ? () -> {
     } : listener;
   }
 
   /** 供对话框设置初始焦点。 */
-  JComponent textField() {
+  public JComponent textField() {
     return field;
   }
 
@@ -326,7 +326,13 @@ final class BranchPickerField extends JPanel {
   }
 
   /** 供测试与诊断：当前候选数量。 */
-  int candidateCount() {
+  public int candidateCount() {
     return list.getModel().getSize();
+  }
+
+  /** 当前高亮候选的分支名；无候选时为 null（供测试与诊断）。 */
+  public String selectedCandidateName() {
+    BranchOption selected = list.getSelectedValue();
+    return selected == null ? null : selected.name();
   }
 }
