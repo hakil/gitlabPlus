@@ -276,10 +276,25 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    * 下拉展开时确认并收起，已收起时交给默认按钮，保持原有交互。</p>
    */
   private void installEnterConfirm(JComboBox<BranchOption> combo, JTextField editor) {
+    // 上下键不能用 selectNext/selectPrevious：它们会 setSelectedItem，
+    // 把编辑器里的 "de" 直接替成候选全名，随后文档事件重建 model 又把弹层关掉。
+    // 所以自己移动 selectedIndex，再把文本恢复成用户输入。
+    combo.getActionMap().put("gitlabplus.nextBranch", new AbstractAction() {
+      @Override
+      public void actionPerformed(ActionEvent event) {
+        moveBranch(combo, editor, 1);
+      }
+    });
+    combo.getActionMap().put("gitlabplus.prevBranch", new AbstractAction() {
+      @Override
+      public void actionPerformed(ActionEvent event) {
+        moveBranch(combo, editor, -1);
+      }
+    });
     editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "selectNext");
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "gitlabplus.nextBranch");
     editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "selectPrevious");
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "gitlabplus.prevBranch");
 
     combo.getActionMap().put("gitlabplus.confirmBranch", new AbstractAction() {
       @Override
@@ -292,6 +307,38 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
   }
 
   /**
+   * 上下移动候选高亮，但保持编辑器文本不变。
+   *
+   * <p>{@code setSelectedIndex} 会把候选全名写进编辑器，所以临时置位
+   * {@code filteringBranches} 拦住由此引发的过滤（否则 {@code setModel} 会把弹层关掉），
+   * 再把文本恢复成用户真正输入的内容。</p>
+   */
+  private void moveBranch(JComboBox<BranchOption> combo, JTextField editor, int delta) {
+    int count = combo.getItemCount();
+    if (count == 0) {
+      return;
+    }
+    String typed = editor.getText();
+    int caret = editor.getCaretPosition();
+    int index = combo.getSelectedIndex();
+    index = index < 0 ? 0 : (index + delta + count) % count;
+    filteringBranches = true;
+    try {
+      combo.setSelectedIndex(index);
+      editor.setText(typed);
+      editor.setCaretPosition(Math.min(caret, typed == null ? 0 : typed.length()));
+    }
+    finally {
+      filteringBranches = false;
+    }
+    // 弹层可能已被上一次 setModel 关掉；重新打开时 LAF 会按 selectedIndex 定位高亮
+    if (!combo.isPopupVisible()) {
+      combo.showPopup();
+    }
+    updateHint();
+  }
+
+  /**
    * 回车确认分支。
    *
    * <p>不依赖 {@code isPopupVisible()}：弹层可见性在不同 LAF 下与预期不一致。
@@ -299,17 +346,14 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    * 否则采纳当前选中项（无选中时取首项）并补全文本。</p>
    */
   private void confirmBranch(JComboBox<BranchOption> combo, JTextField editor) {
-    LOG.info("confirm branch: typed=[" + editor.getText() + "] selected=[" + combo.getSelectedItem()
-             + "] popup=" + combo.isPopupVisible() + " index=" + combo.getSelectedIndex()
-             + " count=" + combo.getItemCount());
+    LOG.info("confirm branch: typed=[" + editor.getText() + "] index=" + combo.getSelectedIndex()
+             + " count=" + combo.getItemCount() + " popup=" + combo.isPopupVisible());
     String typed = editor.getText() == null ? "" : editor.getText().trim();
-    Object selected = combo.getSelectedItem();
-    if (selected == null && combo.getItemCount() > 0) {
-      selected = combo.getItemAt(0);
-    }
-    String selectedName = selected instanceof BranchOption option ? option.name() : null;
-    if (selectedName != null && !selectedName.equals(typed)) {
-      combo.setSelectedItem(selected);
+    int index = combo.getSelectedIndex();
+    if (index >= 0 && index < combo.getItemCount()
+        && combo.getItemAt(index) instanceof BranchOption option
+        && !option.name().equals(typed)) {
+      combo.setSelectedItem(option);
       combo.hidePopup();
       updateHint();
       refreshAutoTitle();
