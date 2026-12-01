@@ -11,7 +11,7 @@ IntelliJ IDEA 插件，在 IDE 内完成 GitLab 合并请求的列表浏览、�
 | 目标 IDE | IntelliJ IDEA 2026.2 及以上（`since-build=262`） |
 | 实现语言 | Java 25，`javac` 直接构建 |
 | 依赖模块 | `com.intellij.modules.platform`、`Git4Idea` |
-| 自测 | 25 套，可离线运行 |
+| 自测 | 33 个测试类 / 63 用例，可离线运行 |
 
 ## 功能
 
@@ -135,11 +135,17 @@ IDEA 运行期间插件 jar 被内存映射占用，无法覆盖。
 .\gradlew.bat test
 ```
 
-25 个测试类，JUnit 5。一个测试类内的多条断言全部执行后统一上报，因此一次可看到该类中所有不通过的条目。
+33 个测试类 / 63 个用例，JUnit 5。一个测试类内的多条断言全部执行后统一上报，因此一次可看到该类中所有不通过的条目。
 
-覆盖对象：Diff 解析与 position 构造、讨论解析、流水线状态与角色、分支排序与推送判定（含真实 git 仓库构造的非快进拒绝场景）、模板渲染、Markdown 渲染、ANSI 清理、日志截断与配色、已读索引淘汰、远端 URL 解析、能力裁剪、资源束键集一致性与 Locale 精确匹配。
+覆盖对象：Diff 解析与 position 构造、讨论解析、流水线状态与角色、分支排序与推送判定（含真实 git 仓库构造的非快进拒绝场景）、模板渲染、Markdown 渲染、ANSI 清理、日志截断与配色、已读索引淘汰、远端 URL 解析、能力裁剪、资源束键集一致性与 Locale 精确匹配，以及分支候选框的组件级行为（过滤收敛、↑↓ 移动高亮不改文本、回车补全与二次回车提交、非 ASCII 输入不吞原文）。
 
-`gradlew check` 额外执行三项校验：`verifyPluginProjectConfiguration`（工程配置与依赖声明一致性）、`verifyPluginStructure`（插件 zip 结构与描述符）、`verifyPlugin`（二进制兼容性）。
+组件级测试需要图形环境：无显示器时（`java.awt.GraphicsEnvironment.isHeadless()` 为 true）这部分用例通过 `Assumptions` 自动跳过，不会报红。在无显示器的 Linux 上要真正执行它们，用虚拟显示器：
+
+```bash
+xvfb-run -a ./gradlew test
+```
+
+`gradlew check` 额外执行两项校验：`verifyPluginProjectConfiguration`（工程配置与依赖声明一致性）、`verifyPluginStructure`（插件 zip 结构与描述符）。二进制兼容性校验 `verifyPlugin` 耗时较长，手动执行。
 
 ## 配置项
 
@@ -188,7 +194,7 @@ src/main/resources/
   META-INF/plugin.xml
   messages/GitLabPlusBundle.properties
   messages/GitLabPlusBundle_zh_CN.properties
-src/test/java/test/          25 个 JUnit 5 测试类
+src/test/java/test/          33 个 JUnit 5 测试类
 docs/api-contracts.md        已实现端点与参数规则
 scripts/install.ps1          安装（支持 -WaitSeconds）
 ```

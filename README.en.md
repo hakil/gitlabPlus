@@ -11,7 +11,7 @@ An IntelliJ IDEA plugin for GitLab merge requests: browse the list, read details
 | Target IDE | IntelliJ IDEA 2026.2+ (`since-build=262`) |
 | Language | Java 25, built with plain `javac` |
 | Depends on | `com.intellij.modules.platform`, `Git4Idea` |
-| Tests | 25 suites, runnable offline |
+| Tests | 33 classes / 63 cases, runnable offline |
 
 ## Features
 
@@ -135,11 +135,17 @@ The plugin jar is memory-mapped while IDEA runs and cannot be replaced.
 .\gradlew.bat test
 ```
 
-25 test classes, JUnit 5. All assertions within a class run before anything is reported, so every failing entry in that class is visible at once.
+33 test classes / 63 cases, JUnit 5. All assertions within a class run before anything is reported, so every failing entry in that class is visible at once.
 
-Covered: diff parsing and inline-position construction, discussion parsing, pipeline states and roles, branch ordering and push decisions (including a real non-fast-forward rejection against a constructed git remote), template rendering, Markdown rendering, ANSI stripping, log truncation and colouring, viewed-index eviction, remote URL parsing, capability trimming, bundle key parity and exact Locale matching.
+Covered: diff parsing and inline-position construction, discussion parsing, pipeline states and roles, branch ordering and push decisions (including a real non-fast-forward rejection against a constructed git remote), template rendering, Markdown rendering, ANSI stripping, log truncation and colouring, viewed-index eviction, remote URL parsing, capability trimming, bundle key parity and exact Locale matching, plus component-level behaviour of the branch picker (candidates narrowing as you type, ↑↓ moving the highlight without touching the text, Enter completing the name and a second Enter submitting, non-ASCII input not eating existing text).
 
-`gradlew check` adds three verifications: `verifyPluginProjectConfiguration` (project configuration vs declared dependencies), `verifyPluginStructure` (archive structure and descriptor), `verifyPlugin` (binary compatibility).
+Component tests need a graphics environment. Without a display (`java.awt.GraphicsEnvironment.isHeadless()` is true) they are skipped via `Assumptions` rather than failing. To actually run them on a headless Linux machine, use a virtual display:
+
+```bash
+xvfb-run -a ./gradlew test
+```
+
+`gradlew check` adds two verifications: `verifyPluginProjectConfiguration` (project configuration vs declared dependencies) and `verifyPluginStructure` (archive structure and descriptor). The binary compatibility check `verifyPlugin` takes a long time and is run manually.
 
 ## Settings
 
@@ -189,7 +195,7 @@ src/main/resources/
   META-INF/plugin.xml
   messages/GitLabPlusBundle.properties
   messages/GitLabPlusBundle_zh_CN.properties
-src/test/java/test/          25 JUnit 5 test classes
+src/test/java/test/          33 JUnit 5 test classes
 docs/api-contracts.md        implemented endpoints and parameter rules
 scripts/install.ps1          install (supports -WaitSeconds)
 ```
