@@ -235,12 +235,14 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    */
   private static void setItems(JComboBox<BranchOption> combo, List<BranchOption> items) {
     if (combo.getModel() instanceof DefaultComboBoxModel<BranchOption> model) {
+      // 保留当前高亮位置（clamp 到新长度）：否则每次过滤都会把用户刚用 ↑↓ 移动的位置拉回首项
+      int keep = combo.getSelectedIndex();
       model.removeAllElements();
       for (BranchOption item : items) {
         model.addElement(item);
       }
       if (model.getSize() > 0) {
-        combo.setSelectedIndex(0);
+        combo.setSelectedIndex(Math.min(Math.max(keep, 0), model.getSize() - 1));
       }
       return;
     }
@@ -336,14 +338,11 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
     index = index < 0 ? 0 : (index + delta + count) % count;
     filteringBranches = true;
     try {
+      // BasicComboPopup 装了 ItemListener：selectedIndex 变化会把弹层高亮同步到同一项，
+      // 所以不需要 setPopupVisible(false→true) 重建弹层（那会造成闪烁与失焦）。
       combo.setSelectedIndex(index);
       editor.setText(typed);
       editor.setCaretPosition(Math.min(caret, typed == null ? 0 : typed.length()));
-      // 弹层是按 combo 的 selectedIndex 初始化高亮的：重建一次才能把高亮移到新位置
-      if (combo.isPopupVisible()) {
-        combo.setPopupVisible(false);
-      }
-      combo.setPopupVisible(true);
     }
     finally {
       filteringBranches = false;
