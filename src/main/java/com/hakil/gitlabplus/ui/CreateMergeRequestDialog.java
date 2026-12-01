@@ -2,6 +2,7 @@ package com.hakil.gitlabplus.ui;
 
 import com.hakil.gitlabplus.git.BranchLister;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
+import com.intellij.openapi.diagnostic.Logger;
 import com.hakil.gitlabplus.git.BranchPusher;
 import com.hakil.gitlabplus.model.BranchMatcher;
 import com.hakil.gitlabplus.model.BranchOption;
@@ -53,6 +54,9 @@ import java.util.Map;
  * 而推送被拒绝（远程有新提交）时会停止并要求先 Pull 解决冲突。</p>
  */
 public final class CreateMergeRequestDialog extends DialogWrapper {
+
+  private static final Logger LOG = Logger.getInstance(CreateMergeRequestDialog.class);
+
 
   /** 标记该 combo 已有一个排队中的过滤任务，避免连续输入堆积。 */
   private static final String KEY_FILTER_SCHEDULED = "gitlabplus.filterScheduled";
@@ -273,30 +277,52 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
    */
   private void installEnterConfirm(JComboBox<BranchOption> combo, JTextField editor) {
     editor.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "gitlabplus.confirmBranch");
-    editor.getActionMap().put("gitlabplus.confirmBranch", new AbstractAction() {
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "selectNext");
+    editor.getInputMap(JComponent.WHEN_FOCUSED)
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "selectPrevious");
+
+    combo.getActionMap().put("gitlabplus.confirmBranch", new AbstractAction() {
       @Override
       public void actionPerformed(ActionEvent event) {
-        if (combo.isPopupVisible()) {
-          if (combo.getSelectedIndex() < 0 && combo.getItemCount() > 0) {
-            combo.setSelectedIndex(0);
-          }
-          // 把高亮项写回编辑器：用户可能只输了 "de"，回车后应补成完整分支名
-          Object chosen = combo.getSelectedItem();
-          if (chosen != null) {
-            combo.setSelectedItem(chosen);
-          }
-          combo.hidePopup();
-          updateHint();
-          refreshAutoTitle();
-          return;
-        }
-        JRootPane root = SwingUtilities.getRootPane(combo);
-        if (root != null && root.getDefaultButton() != null) {
-          root.getDefaultButton().doClick();
-        }
+        confirmBranch(combo, editor);
       }
     });
+    editor.getInputMap(JComponent.WHEN_FOCUSED)
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "gitlabplus.confirmBranch");
+  }
+
+  /**
+   * 回车确认分支。
+   *
+   * <p>不依赖 {@code isPopupVisible()}：弹层可见性在不同 LAF 下与预期不一致。
+   * 改判「编辑器文本是否已等于当前选中分支」：已等则视为已确认，交给默认按钮；
+   * 否则采纳当前选中项（无选中时取首项）并补全文本。</p>
+   */
+  private void confirmBranch(JComboBox<BranchOption> combo, JTextField editor) {
+    LOG.info("confirm branch: typed=[" + editor.getText() + "] selected=[" + combo.getSelectedItem()
+             + "] popup=" + combo.isPopupVisible() + " index=" + combo.getSelectedIndex()
+             + " count=" + combo.getItemCount());
+    String typed = editor.getText() == null ? "" : editor.getText().trim();
+    Object selected = combo.getSelectedItem();
+    if (selected == null && combo.getItemCount() > 0) {
+      selected = combo.getItemAt(0);
+    }
+    String selectedName = selected instanceof BranchOption option ? option.name() : null;
+    if (selectedName != null && !selectedName.equals(typed)) {
+      combo.setSelectedItem(selected);
+      combo.hidePopup();
+      updateHint();
+      refreshAutoTitle();
+      return;
+    }
+    if (combo.isPopupVisible()) {
+      combo.hidePopup();
+      return;
+    }
+    JRootPane root = SwingUtilities.getRootPane(combo);
+    if (root != null && root.getDefaultButton() != null) {
+      root.getDefaultButton().doClick();
+    }
   }
 
   /**
