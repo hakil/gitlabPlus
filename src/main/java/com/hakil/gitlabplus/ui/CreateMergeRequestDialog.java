@@ -12,6 +12,7 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.ValidationInfo;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.AbstractAction;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JCheckBox;
@@ -20,9 +21,11 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -30,6 +33,8 @@ import javax.swing.text.AbstractDocument;
 import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DocumentFilter;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.io.File;
@@ -256,6 +261,42 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
       }
     };
     editor.getDocument().addDocumentListener(listener);
+    installEnterConfirm(combo, editor);
+  }
+
+  /**
+   * Enter 确认下拉高亮项。
+   *
+   * <p>为什么必须显式绑定：editable 的 JComboBox 在编辑器有焦点时不处理 Enter，
+   * 而 Enter 又会被对话框默认按钮抢走（直接提交），二者叠加就是「过滤后回车没反应」。
+   * 下拉展开时确认并收起，已收起时交给默认按钮，保持原有交互。</p>
+   */
+  private void installEnterConfirm(JComboBox<BranchOption> combo, JTextField editor) {
+    editor.getInputMap(JComponent.WHEN_FOCUSED)
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "gitlabplus.confirmBranch");
+    editor.getActionMap().put("gitlabplus.confirmBranch", new AbstractAction() {
+      @Override
+      public void actionPerformed(ActionEvent event) {
+        if (combo.isPopupVisible()) {
+          if (combo.getSelectedIndex() < 0 && combo.getItemCount() > 0) {
+            combo.setSelectedIndex(0);
+          }
+          // 把高亮项写回编辑器：用户可能只输了 "de"，回车后应补成完整分支名
+          Object chosen = combo.getSelectedItem();
+          if (chosen != null) {
+            combo.setSelectedItem(chosen);
+          }
+          combo.hidePopup();
+          updateHint();
+          refreshAutoTitle();
+          return;
+        }
+        JRootPane root = SwingUtilities.getRootPane(combo);
+        if (root != null && root.getDefaultButton() != null) {
+          root.getDefaultButton().doClick();
+        }
+      }
+    });
   }
 
   /**
@@ -308,8 +349,10 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
       JTextField fresh = (JTextField) combo.getEditor().getEditorComponent();
       fresh.setText(text);
       fresh.setCaretPosition(Math.max(0, Math.min(caret, text.length())));
-      if (text != null && !text.isBlank() && combo.isShowing() && !combo.isPopupVisible()
-          && combo.getItemCount() > 0) {
+      Object selected = combo.getSelectedItem();
+      String selectedName = selected instanceof BranchOption option ? option.name() : null;
+      if (BranchMatcher.shouldPopupOnFilter(text, selectedName) && combo.isShowing()
+          && !combo.isPopupVisible() && combo.getItemCount() > 0) {
         combo.showPopup();
       }
     }

@@ -121,6 +121,17 @@ public final class BranchMatcher {
     return text;
   }
 
+  /**
+   * 过滤后是否应展开下拉。
+   *
+   * <p>只有「用户正在输入且文本尚不等于已选项」时才弹。
+   * 否则鼠标点选一项后，选择事件触发的那次过滤会把刚收起的下拉又弹回来。</p>
+   */
+  public static boolean shouldPopupOnFilter(String text, String selectedName) {
+    String trimmed = text == null ? "" : text.trim();
+    return !trimmed.isEmpty() && !trimmed.equals(selectedName);
+  }
+
   private record Hit(String name, int level, int length, int index) {
   }
 }

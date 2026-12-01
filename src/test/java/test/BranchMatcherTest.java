@@ -113,4 +113,21 @@ class BranchMatcherTest extends SuiteTestSupport {
     TestAssert.eq("同层同长保持原序", List.of("dev-a", "dev-b", "dev-c"),
                   BranchMatcher.filter(List.of("dev-a", "dev-b", "dev-c"), "dev"));
   }
+@Test
+  void decidesWhetherToPopupAfterFiltering() {
+    // 鼠标点选后文本等于已选项：不能再弹（否则下拉刚收起又跑出来）
+    TestAssert.eq("选中项与文本相等时不再弹出", false,
+                  BranchMatcher.shouldPopupOnFilter("dev", "dev"));
+    // 点选时标签残留也算相等（防御）
+    TestAssert.eq("带空白也算相等", false,
+                  BranchMatcher.shouldPopupOnFilter("  dev  ", "dev"));
+    // 用户正在输入且不是已选项：应弹出
+    TestAssert.eq("输入中弹出", true,
+                  BranchMatcher.shouldPopupOnFilter("dev", "develop"));
+    TestAssert.eq("无已选项时输入弹出", true,
+                  BranchMatcher.shouldPopupOnFilter("dev", null));
+    // 空输入不主动弹（用户清空时不需要突然展开）
+    TestAssert.eq("空输入不弹", false, BranchMatcher.shouldPopupOnFilter("", "dev"));
+    TestAssert.eq("null 输入不弹", false, BranchMatcher.shouldPopupOnFilter(null, "dev"));
+  }
 }
