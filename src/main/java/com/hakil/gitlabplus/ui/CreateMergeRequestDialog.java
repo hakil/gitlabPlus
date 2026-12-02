@@ -67,6 +67,9 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
   private final JTextArea descriptionArea = new JTextArea(6, 40);
   private final JLabel hintLabel = new JLabel(" ");
   private final JCheckBox removeSourceCheck = new JCheckBox(GitLabPlusBundle.message("create.removeSource"), true);
+  /** 创建 MR 后是否切到目标分支；默认不勾（创建后通常还会留在源分支继续改）。 */
+  private final JCheckBox checkoutTargetCheck =
+      new JCheckBox(GitLabPlusBundle.message("create.checkoutTarget"), false);
   private final JCheckBox squashCheck = new JCheckBox(GitLabPlusBundle.message("create.squash"), false);
 
   private final String titleTemplate;
@@ -237,6 +240,7 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
         new CreateMergeRequestForm.Row(GitLabPlusBundle.message("create.titleField") + "：", titleField, false),
         new CreateMergeRequestForm.Row(GitLabPlusBundle.message("create.descriptionField") + "：",
                                        new JScrollPane(descriptionArea), false, true),
+        new CreateMergeRequestForm.Row(null, checkoutTargetCheck, true),
         new CreateMergeRequestForm.Row(null, removeSourceCheck, true),
         new CreateMergeRequestForm.Row(null, squashCheck, true)));
     panel.setMinimumSize(CreateMergeRequestForm.minimumSize());
@@ -284,6 +288,11 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
 
   public boolean removeSourceBranch() {
     return removeSourceCheck.isSelected();
+  }
+
+  /** 创建后是否切到目标分支。 */
+  public boolean checkoutTarget() {
+    return checkoutTargetCheck.isSelected();
   }
 
   public boolean squash() {

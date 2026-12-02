@@ -3,7 +3,9 @@ package com.hakil.gitlabplus.ui;
 import com.hakil.gitlabplus.api.GitLabClient;
 import com.hakil.gitlabplus.git.BranchLister;
 import com.hakil.gitlabplus.git.BranchPusher;
+import com.hakil.gitlabplus.git.PostMergeActions;
 import com.hakil.gitlabplus.git.GitProjectResolver;
+import com.hakil.gitlabplus.git.IdeGitLogSync;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.model.ProjectSelection;
 import com.hakil.gitlabplus.git.GitRefresher;
@@ -59,6 +61,8 @@ import java.util.List;
 public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
 
   private static final String NOTIFICATION_GROUP = "GitLabPlus.Notifications";
+  private static final com.intellij.openapi.diagnostic.Logger LOG =
+      com.intellij.openapi.diagnostic.Logger.getInstance(GitLabMergePanel.class);
   private static final String KEY_TARGET_BRANCH = "gitlabplus.lastTargetBranch";
 
   private final Project project;
@@ -361,8 +365,23 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
         }
         GitLabService.Created created = service.createMergeRequest(
             path, dialog.sourceBranch(), target, dialog.title(), dialog.description(),
-            dialog.removeSourceBranch(), dialog.squash());        UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, GitLabPlusBundle.message("status.mrCreated", created.iid()));
+            dialog.removeSourceBranch(), dialog.squash());
+        // 创建成功后再切分支：放在 MR 已建好之后，即使切换失败也不影响 MR 本身
+        PostMergeActions.Result checkout = dialog.checkoutTarget()
+            ? PostMergeActions.checkoutTarget(workDir, target)
+            : null;
+        LOG.info("create mr: workDir=" + workDir + " target=[" + target + "] checkoutTarget="
+                 + dialog.checkoutTarget() + " steps="
+                 + (checkout == null ? "skipped" : checkout.steps()));
+        UIUtil.invokeLaterIfNeeded(() -> {
+          boolean checkoutOk = checkout != null && !checkout.isEmpty()
+              && checkout.steps().stream().allMatch(PostMergeActions.Step::ok);
+          // 状态栏也带上结果：通知容易被收进 Notifications 工具窗口而看不见
+          String status = GitLabPlusBundle.message("status.mrCreated", created.iid());
+          if (checkout != null && !checkout.isEmpty()) {
+            status = status + " · " + checkout.summary().replace("<br>", " ");
+          }
+          setBusy(false, status);
           // 不自动弹浏览器：创建是高频动作，抢焦点会打断当前工作。
           // 通知里保留 MR 号，需要时在列表选中后点「更多 → 打开网页」。
           NotificationGroupManager.getInstance()
@@ -373,6 +392,18 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
                                             ? "" : "\n" + created.webUrl()),
                                  NotificationType.INFORMATION)
               .notify(project);
+          if (checkout != null && !checkout.isEmpty()) {
+            // 未提交修改导致未切换时用 WARNING，不能静默吞掉
+            NotificationGroupManager.getInstance()
+                .getNotificationGroup(NOTIFICATION_GROUP)
+                .createNotification("GitLab+", checkout.summary(),
+                                   checkoutOk ? NotificationType.INFORMATION : NotificationType.WARNING)
+                .notify(project);
+            // 命令行切分支后 IDE 不会自动感知，必须显式刷新，否则右下角仍显示旧分支
+            if (checkoutOk) {
+              PostMergeActions.refreshIdeState(project, workDir);
+            }
+          }
           reload(true);
         });
       }
@@ -438,7 +469,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     serverLabel.setToolTipText(server);
   }
 
-  /** 项目切换：同步服务器标签，值真正变化时自动刷新列表。 */
+  /** 项目切换：同步服务器标签，值真正变化时自动刷新列表，并让 Git 工具窗口跟随。 */
   private void onProjectChanged() {
     if (initializing || refreshingChoices) {
       return;
@@ -446,8 +477,19 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     updateServerLabel();
     String path = currentProjectPath();
     if (!path.isBlank() && !path.equals(lastLoadedPath) && !isBusy()) {
+      syncIdeGitLog(path);
       reload(true);
     }
+  }
+
+  /** 把 IDEA Git 工具窗口的 Log 页切到当前项目对应的仓库；失败不影响主流程。 */
+  private void syncIdeGitLog(String projectPath) {
+    java.io.File workDir = BranchLister.workDirFor(project, projectPath);
+    if (workDir == null) {
+      LOG.info("log sync skipped: no repository matches " + projectPath);
+      return;
+    }
+    IdeGitLogSync.selectRepository(project, workDir);
   }
 
   private String currentServerUrl() {

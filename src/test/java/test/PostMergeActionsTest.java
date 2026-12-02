@@ -54,6 +54,56 @@ class PostMergeActionsTest extends SuiteTestSupport {
     TestAssert.eq("摘要以换行开头", true, summary.startsWith("<br>"));
   }
 
+  @Test
+  void checkoutTargetSkipsDirtyWorkingTree() throws Exception {
+    Path repo = Files.createTempDirectory("gitlabplus-checkout");
+    try {
+      git(repo, "init", "-b", "main");
+      Files.writeString(repo.resolve("a.txt"), "1", StandardCharsets.UTF_8);
+      git(repo, "add", ".");
+      git(repo, "commit", "-m", "init");
+      git(repo, "branch", "dev");
+
+      TestAssert.eq("干净工作区被识别为不脏", false, PostMergeActions.isDirty(repo.toFile()));
+      PostMergeActions.Result ok = PostMergeActions.checkoutTarget(repo.toFile(), "dev");
+      TestAssert.eq("干净工作区切换成功", true, ok.steps().get(0).ok());
+      TestAssert.eq("切换后当前分支", "dev", PostMergeActions.currentBranch(repo.toFile()));
+
+      PostMergeActions.Result same = PostMergeActions.checkoutTarget(repo.toFile(), "dev");
+      TestAssert.eq("已在该分支不重复切换", false, same.steps().get(0).ok());
+      TestAssert.eq("已在该分支给出原因", true,
+                    same.steps().get(0).detail().contains("当前已在该分支"));
+
+      // 有未提交修改：必须拒绝并保留在原分支，不能把改动带到目标分支
+      Files.writeString(repo.resolve("a.txt"), "2", StandardCharsets.UTF_8);
+      TestAssert.eq("脏工作区被识别", true, PostMergeActions.isDirty(repo.toFile()));
+      PostMergeActions.Result dirty = PostMergeActions.checkoutTarget(repo.toFile(), "main");
+      TestAssert.eq("脏工作区不切换", false, dirty.steps().get(0).ok());
+      TestAssert.eq("脏工作区给出原因", true, dirty.steps().get(0).detail().contains("未提交"));
+      TestAssert.eq("脏工作区后仍在原分支", "dev", PostMergeActions.currentBranch(repo.toFile()));
+    }
+    finally {
+      deleteTree(repo);
+    }
+
+    TestAssert.eq("null 工作目录返回空结果", true,
+                  PostMergeActions.checkoutTarget(null, "dev").isEmpty());
+    TestAssert.eq("空分支名返回空结果", true,
+                  PostMergeActions.checkoutTarget(new File("."), "").isEmpty());
+  }
+
+  private static void git(Path dir, String... args) throws Exception {
+    List<String> command = new java.util.ArrayList<>(
+        List.of("git", "-c", "user.name=test", "-c", "user.email=test@example.com"));
+    command.addAll(List.of(args));
+    Process process = new ProcessBuilder(command)
+        .directory(dir.toFile())
+        .redirectErrorStream(true)
+        .start();
+    process.getInputStream().readAllBytes();
+    process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+  }
+
   private static void deleteTree(Path path) {
     try {
       Files.walk(path)
