@@ -2,12 +2,15 @@
 <idea-plugin>
   <id>com.hakil.gitlabplus</id>
   <name>GitLab+ Merge Tool</name>
-  <version>0.3.2</version>
+  <version>0.4.0</version>
   <vendor url="https://github.com/hakil/GitLabPlus" email="hakil@vip.qq.com">caidailian</vendor>
 
   <change-notes><![CDATA[
-    <h3>0.3.2</h3>
+    <h3>0.4.0</h3>
     <ul>
+      <li>新增：新建 merge request 时可勾选「创建后切换到目标分支」；工作区存在未提交的已跟踪文件改动时跳过并提示，不会 stash</li>
+      <li>新增：切换项目时 Git 工具窗口的 Log 页同步切换到该项目对应的仓库，其它过滤条件保持不变</li>
+      <li>修复：命令行切分支/删分支后 IDE 分支显示不更新、需手动刷新才生效</li>
       <li>可合并状态：区分「GitLab 正在计算」与「确定不可合并」，计算中显示「计算中…」并在 1s/2s/4s 后退避重取，最多 3 次</li>
       <li>可合并状态：合并前置校验在计算中时提示稍候重试，不再误报「不可合并」</li>
       <li>详情请求增加代次校验，旧响应不再覆盖新选中的 merge request</li>
