@@ -7,12 +7,14 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.vcs.log.VcsLogFilterCollection;
 import com.intellij.vcs.log.VcsLogRootFilter;
-import com.intellij.vcs.log.impl.VcsLogContentUtil;
+import com.intellij.vcs.log.impl.VcsProjectLog;
 import com.intellij.vcs.log.ui.filter.VcsLogFilterUiEx;
 import com.intellij.vcs.log.visible.filters.VcsLogFiltersKt;
 
 import java.io.File;
 import java.util.Collection;
+import kotlin.Unit;
+
 import java.util.List;
 
 /**
@@ -52,7 +54,9 @@ public final class IdeGitLogSync {
         return;
       }
       try {
-        VcsLogContentUtil.runInMainLog(project, ui -> {
+        // 用 VcsProjectLog.Companion.runInMainLog：VcsLogContentUtil.runInMainLog 已标记 deprecated，
+        // 官方给出的替代正是这个入口（@RequiresEdt，调用方已在 invokeLater 中）。
+        VcsProjectLog.Companion.runInMainLog(project, ui -> {
           try {
             VcsLogFilterUiEx filterUi = ui.getFilterUi();
             VcsLogFilterCollection current = filterUi.getFilters();
@@ -64,6 +68,7 @@ public final class IdeGitLogSync {
           catch (Throwable failure) {
             LOG.warn("log sync: cannot set root filter", failure);
           }
+          return Unit.INSTANCE;
         });
       }
       catch (Throwable failure) {
