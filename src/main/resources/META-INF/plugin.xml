@@ -2,10 +2,14 @@
 <idea-plugin>
   <id>com.hakil.gitlabplus</id>
   <name>GitLab+ Merge Tool</name>
-  <version>0.4.0</version>
+  <version>0.4.1</version>
   <vendor url="https://github.com/hakil/GitLabPlus" email="hakil@vip.qq.com">caidailian</vendor>
 
   <change-notes><![CDATA[
+    <h3>0.4.1</h3>
+    <ul>
+      <li>切换到项目时同步 Git 工具窗口的 Log 页仓库过滤时，改用平台推荐入口，减少一处已弃用 API 的使用</li>
+    </ul>
     <h3>0.4.0</h3>
     <ul>
       <li>新增：新建 merge request 时可勾选「创建后切换到目标分支」；工作区存在未提交的已跟踪文件改动时跳过并提示，不会 stash</li>
