@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.model;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.api.JsonSupport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -34,6 +35,7 @@ public final class MergeRequestDetails {
   public final String updatedAt;
 
   public final String sourceBranch;
+  public final String sourceProjectPath;
   public final String targetBranch;
   public final String headSha;
 
@@ -70,6 +72,7 @@ public final class MergeRequestDetails {
     this.createdAt = JsonSupport.string(node, "createdAt", "");
     this.updatedAt = JsonSupport.string(node, "updatedAt", "");
     this.sourceBranch = JsonSupport.string(node, "sourceBranch", "");
+    this.sourceProjectPath = JsonSupport.string(JsonSupport.obj(node, "sourceProject"), "fullPath", "");
     this.targetBranch = JsonSupport.string(node, "targetBranch", "");
     this.headSha = JsonSupport.string(JsonSupport.obj(node, "diffRefs"), "headSha", "");
     this.shouldRemoveSourceBranch = JsonSupport.bool(node, "shouldRemoveSourceBranch", false);
@@ -117,13 +120,13 @@ public final class MergeRequestDetails {
       sb.append(" · Draft");
     }
     if (conflicts) {
-      sb.append(" · 冲突");
+      sb.append(GitLabPlusBundle.message("statusSummary.conflicts"));
     }
     if (!mergeable) {
-      sb.append(" · 不可合并");
+      sb.append(GitLabPlusBundle.message("statusSummary.notMergeable"));
     }
     if (approvedBy != null && !approvedBy.isEmpty()) {
-      sb.append(" · 已批准 ").append(approvedBy.size());
+      sb.append(GitLabPlusBundle.message("statusSummary.approved", approvedBy.size()));
     }
     if (pipelineStatus != null && !pipelineStatus.isBlank()) {
       sb.append(" · CI ").append(pipelineStatus);

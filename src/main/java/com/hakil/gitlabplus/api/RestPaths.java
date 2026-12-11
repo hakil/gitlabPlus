@@ -28,6 +28,17 @@ public final class RestPaths {
     return mergeRequests(projectPath) + "/" + iid;
   }
 
+  /**
+   * 强制服务端重算可合并性的单 MR 端点。
+   *
+   * <p>{@code with_merge_status_recheck=true} 是 GitLab 官方提供的强制重算开关（expensive），
+   * 不加时单 MR 查询可能长时间返回数据库里上一次算好的结果——这就是「推送后无论刷多少次
+   * 都还是旧状态」的机制成因。</p>
+   */
+  public static String mergeRequestRecheck(String projectPath, String iid) {
+    return mergeRequest(projectPath, iid) + "?with_merge_status_recheck=true";
+  }
+
   public static String changes(String projectPath, String iid) {
     return mergeRequest(projectPath, iid) + "/changes";
   }
