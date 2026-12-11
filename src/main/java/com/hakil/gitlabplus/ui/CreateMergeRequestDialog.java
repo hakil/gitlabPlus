@@ -208,23 +208,20 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
       return;
     }
     if (source.local() && !source.pushed()) {
-      hintLabel.setText("<html>该分支尚未推送到远程：创建前会自动 <code>git push -u origin "
-                            + escape(source.name())
-                            + "</code>；若远程已有新提交导致推送被拒绝，会停下并要求先 Pull 解决冲突。</html>");
+      hintLabel.setText(GitLabPlusBundle.message("create.hint.unpushed", escape(source.name())));
     }
     else if (source.local()) {
       // 远程已存在同名分支，但本地可能还有未推送提交（含该情况的 MR 会没有任何变更）
       int ahead = workDir == null ? -1 : BranchPusher.aheadCount(workDir, source.name());
       if (ahead > 0) {
-        hintLabel.setText("<html>该分支有 <b>" + ahead + "</b> 个提交尚未推送：创建前会自动 push，否则 MR 不会有任何变更。"
-                              + "若推送被拒绝，会停下并要求先 Pull 解决冲突。</html>");
+        hintLabel.setText(GitLabPlusBundle.message("create.hint.ahead", ahead));
       }
       else {
-        hintLabel.setText("<html>该分支与远程 <code>origin/" + escape(source.name()) + "</code> 已同步。</html>");
+        hintLabel.setText(GitLabPlusBundle.message("create.hint.synced", escape(source.name())));
       }
     }
     else if (!source.local()) {
-      hintLabel.setText("<html>该分支仅存在于远程，将直接以远程分支创建 merge request。</html>");
+      hintLabel.setText(GitLabPlusBundle.message("create.hint.remoteOnly"));
     }
     else {
       hintLabel.setText(" ");
@@ -251,16 +248,16 @@ public final class CreateMergeRequestDialog extends DialogWrapper {
   @Override
   protected @Nullable ValidationInfo doValidate() {
     if (sourceBranch().isBlank()) {
-      return new ValidationInfo("源分支不能为空", sourcePicker.textField());
+      return new ValidationInfo(GitLabPlusBundle.message("create.validation.sourceRequired"), sourcePicker.textField());
     }
     if (targetBranch().isBlank()) {
-      return new ValidationInfo("目标分支不能为空", targetPicker.textField());
+      return new ValidationInfo(GitLabPlusBundle.message("create.validation.targetRequired"), targetPicker.textField());
     }
     if (sourceBranch().equals(targetBranch())) {
-      return new ValidationInfo("源分支与目标分支不能相同", targetPicker.textField());
+      return new ValidationInfo(GitLabPlusBundle.message("create.validation.sameBranch"), targetPicker.textField());
     }
     if (titleField.getText().isBlank()) {
-      return new ValidationInfo("标题不能为空", titleField);
+      return new ValidationInfo(GitLabPlusBundle.message("create.validation.titleRequired"), titleField);
     }
     return null;
   }

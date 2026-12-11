@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.git;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import java.io.File;
 import java.util.List;
 
@@ -76,17 +77,17 @@ public final class BranchPusher {
 
   public static Result push(File workDir, String branch) {
     if (workDir == null) {
-      return new Result(false, false, "未找到可用的本地 Git 仓库");
+      return new Result(false, false, GitLabPlusBundle.message("push.noRepo"));
     }
     if (branch == null || branch.isBlank()) {
-      return new Result(false, false, "分支名为空");
+      return new Result(false, false, GitLabPlusBundle.message("push.emptyBranch"));
     }
     String remote = remoteName(workDir);
     GitProcess.Result run = GitProcess.run(workDir, GitProcess.NETWORK_TIMEOUT_SECONDS,
                                           "push", "-u", remote, branch);
     if (run.timedOut()) {
       return new Result(false, false,
-                        "推送超时（" + GitProcess.NETWORK_TIMEOUT_SECONDS + " 秒），请检查网络或凭据配置");
+                        GitLabPlusBundle.message("push.timeout", GitProcess.NETWORK_TIMEOUT_SECONDS));
     }
     String combined = run.combined();
     if (run.ok()) {
@@ -97,7 +98,8 @@ public final class BranchPusher {
         || combined.contains("fetch first")
         || combined.contains("Updates were rejected");
     return new Result(false, rejected,
-                      "仓库 " + workDir.getPath() + " · 远程 " + remote + "\n" + abbreviate(combined));
+                      GitLabPlusBundle.message("push.rejectedDetail", workDir.getPath(), remote,
+                                               abbreviate(combined)));
   }
 
   /** 给用户的下一步建议（rejected 时说明必须先拉取）。 */
@@ -106,10 +108,11 @@ public final class BranchPusher {
       return "";
     }
     if (result.rejected()) {
-      return "远程已有本地没有的提交，已停止创建。请先在 IDEA 里对 " + branch
-          + " 执行 Pull（必要时先 stash 或解决冲突），成功后再创建 merge request。";
+      return GitLabPlusBundle.message("push.rejected", branch);
     }
-    return "推送失败：" + (result.detail() == null || result.detail().isBlank() ? "未知原因" : result.detail());
+    return GitLabPlusBundle.message("push.failed",
+          result.detail() == null || result.detail().isBlank()
+              ? GitLabPlusBundle.message("push.unknownReason") : result.detail());
   }
 
   private static String abbreviate(String text) {

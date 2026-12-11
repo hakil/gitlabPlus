@@ -189,7 +189,7 @@ public final class SelfCheckService {
       }
       sb.append(step).append('\n');
     }
-    sb.append('\n').append(ok).append('/').append(steps.size()).append(" 项通过");
+    sb.append('\n').append(GitLabPlusBundle.message("selfCheck.passedCount", ok, steps.size()));
     if (ok < steps.size()) {
       sb.append(GitLabPlusBundle.message("check.footer"));
     }

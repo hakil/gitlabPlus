@@ -1,5 +1,7 @@
 package com.hakil.gitlabplus.model;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
+
 /**
  * Job 执行日志的展示处理（tail 截断、行数统计）。
  *
@@ -33,8 +35,9 @@ public final class JobLog {
     }
     int omitted = lines.length - maxLines;
     StringBuilder sb = new StringBuilder();
-    sb.append("…（已省略前面 ").append(omitted).append(" 行，只显示最后 ")
-        .append(maxLines).append(" 行；日志共 ").append(lines.length).append(" 行）\n");
+    sb.append(GitLabPlusBundle.message("jobLog.truncatedPrefix", omitted, maxLines,
+                                     lines.length))
+        .append('\n');
     for (int i = omitted; i < lines.length; i++) {
       sb.append(lines[i]);
       if (i < lines.length - 1) {

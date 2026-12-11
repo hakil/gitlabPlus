@@ -1,4 +1,5 @@
 package com.hakil.gitlabplus.model;
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 
 /**
  * 流水线状态分类。
@@ -62,36 +63,29 @@ public final class PipelineState {
     return classify(status) == Bucket.SUCCESS;
   }
 
-  /** 中文展示名。 */
+  /** 展示名（随界面语言；未知状态原样返回 GitLab 的取值）。 */
   public static String displayName(String status) {
     if (status == null || status.isBlank()) {
-      return "未知";
+      return GitLabPlusBundle.message("pipeline.state.unknown");
     }
-    return switch (status.trim().toLowerCase()) {
-      case "created" -> "已创建";
-      case "waiting_for_resource" -> "等待资源";
-      case "preparing" -> "准备中";
-      case "pending" -> "排队中";
-      case "running" -> "执行中";
-      case "success" -> "成功";
-      case "failed" -> "失败";
-      case "canceled", "cancelled" -> "已取消";
-      case "skipped" -> "已跳过";
-      case "manual" -> "等待手动触发";
-      case "blocked" -> "等待人工放行";
-      case "scheduled" -> "已排期";
-      default -> status;
-    };
+    String raw = status.trim().toLowerCase(java.util.Locale.ROOT);
+    if ("cancelled".equals(raw)) {
+      raw = "canceled";
+    }
+    String key = "pipeline.state." + raw;
+    String text = GitLabPlusBundle.message(key);
+    return text.equals(key) ? status.trim() : text;
   }
 
   /** 关注结束时的通知提示语。 */
   public static String watchConclusion(String status) {
+    String name = displayName(status);
     return switch (classify(status)) {
-      case SUCCESS -> "流水线已成功结束（" + displayName(status) + "）";
-      case FAILURE -> "流水线已失败结束（" + displayName(status) + "）";
-      case NEEDS_MANUAL -> "流水线在等待人工操作（" + displayName(status) + "），已停止关注";
-      case RUNNING -> "流水线仍在执行（" + displayName(status) + "）";
-      case UNKNOWN -> "流水线状态未知（" + status + "），已停止关注";
+      case SUCCESS -> GitLabPlusBundle.message("pipeline.conclusion.success", name);
+      case FAILURE -> GitLabPlusBundle.message("pipeline.conclusion.failure", name);
+      case NEEDS_MANUAL -> GitLabPlusBundle.message("pipeline.conclusion.manual", name);
+      case RUNNING -> GitLabPlusBundle.message("pipeline.conclusion.running", name);
+      case UNKNOWN -> GitLabPlusBundle.message("pipeline.conclusion.unknown", status);
     };
   }
 }

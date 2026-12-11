@@ -3,6 +3,7 @@ package com.hakil.gitlabplus.git;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.intellij.openapi.vfs.VirtualFile;
 import git4idea.fetch.GitFetchResult;
 import git4idea.fetch.GitFetchSupport;
@@ -42,7 +43,7 @@ public final class GitRefresher {
   public static Result fetchPrimaryThenOthersAsync(Project project, File primaryWorkDir) {
     List<GitRepository> repositories = GitRepositoryManager.getInstance(project).getRepositories();
     if (repositories.isEmpty()) {
-      return new Result(false, 0, "当前项目没有 Git 仓库");
+      return new Result(false, 0, GitLabPlusBundle.message("fetch.noRepo"));
     }
     List<String> roots = new ArrayList<>();
     for (GitRepository repository : repositories) {
@@ -87,19 +88,19 @@ public final class GitRefresher {
     try {
       GitFetchResult result = GitFetchSupport.fetchSupport(project).fetchDefaultRemote(repositories);
       if (result.isSuccessful()) {
-        return new Result(true, repositories.size(), "已刷新 " + name + " 的远端引用");
+        return new Result(true, repositories.size(), GitLabPlusBundle.message("fetch.done", name));
       }
-      return new Result(false, repositories.size(), "git fetch 失败：" + name);
+      return new Result(false, repositories.size(), GitLabPlusBundle.message("fetch.failed", name));
     }
     catch (Throwable t) {
       LOG.warn("git fetch failed after merge", t);
-      return new Result(false, repositories.size(), "git fetch 异常：" + t.getMessage());
+      return new Result(false, repositories.size(), GitLabPlusBundle.message("fetch.error", t.getMessage()));
     }
   }
 
   private static String repositoryName(GitRepository repository) {
     VirtualFile root = repository.getRoot();
-    return root == null ? "仓库" : root.getName();
+    return root == null ? GitLabPlusBundle.message("fetch.repoFallback") : root.getName();
   }
 
   /**

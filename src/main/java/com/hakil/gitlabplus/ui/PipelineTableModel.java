@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.ui;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.model.PipelineInfo;
 import com.hakil.gitlabplus.model.PipelineRole;
 
@@ -14,7 +15,13 @@ import java.util.List;
  */
 public final class PipelineTableModel extends AbstractTableModel {
 
-  private final String[] columns = {"#", "状态", "触发", "来源", "SHA", "创建时间"};
+  private final String[] columns = {
+      GitLabPlusBundle.message("ci.column.number"),
+      GitLabPlusBundle.message("ci.column.status"),
+      GitLabPlusBundle.message("ci.column.trigger"),
+      GitLabPlusBundle.message("ci.column.origin"),
+      GitLabPlusBundle.message("ci.column.sha"),
+      GitLabPlusBundle.message("ci.column.created")};
   private final List<PipelineInfo> rows = new ArrayList<>();
   private String sourceBranch = "";
   private String targetBranch = "";

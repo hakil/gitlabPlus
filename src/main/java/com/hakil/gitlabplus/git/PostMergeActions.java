@@ -12,6 +12,7 @@ import git4idea.repo.GitRepository;
 import git4idea.repo.GitRepositoryManager;
 
 import java.io.File;
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -83,18 +84,18 @@ public final class PostMergeActions {
       String current = currentBranch(dir);
 
       if (checkoutTarget && notBlank(targetBranch) && !targetBranch.equals(current)) {
-        steps.add(runGit(dir, "切到 " + targetBranch, "checkout", targetBranch));
+        steps.add(runGit(dir, GitLabPlusBundle.message("postMerge.checkoutTarget", targetBranch), "checkout", targetBranch));
       }
       if (deleteLocalSource && notBlank(sourceBranch)) {
         String nowCurrent = currentBranch(dir);
         if (sourceBranch.equals(nowCurrent)) {
-          steps.add(new Step("删除本地分支 " + sourceBranch, false, "该分支是当前分支，已跳过"));
+          steps.add(new Step(GitLabPlusBundle.message("postMerge.deleteSource", sourceBranch), false, GitLabPlusBundle.message("postMerge.skip.current")));
         }
         else if (sourceBranch.equals(targetBranch)) {
-          steps.add(new Step("删除本地分支 " + sourceBranch, false, "源分支与目标分支相同，已跳过"));
+          steps.add(new Step(GitLabPlusBundle.message("postMerge.deleteSource", sourceBranch), false, GitLabPlusBundle.message("postMerge.skip.sameBranch")));
         }
         else {
-          steps.add(runGit(dir, "删除本地分支 " + sourceBranch, "branch", "-D", sourceBranch));
+          steps.add(runGit(dir, GitLabPlusBundle.message("postMerge.deleteSource", sourceBranch), "branch", "-D", sourceBranch));
         }
       }
       // 命令行改动了工作区/引用，必须让 IDE 重读，否则分支与变更列表不跟着变
@@ -116,12 +117,12 @@ public final class PostMergeActions {
     }
     String current = currentBranch(workDir);
     if (branch.equals(current)) {
-      return new Result(List.of(new Step("切到 " + branch, false, "当前已在该分支")));
+      return new Result(List.of(new Step(GitLabPlusBundle.message("postMerge.checkoutTarget", branch), false, GitLabPlusBundle.message("postMerge.skip.alreadyThere"))));
     }
     if (isDirty(workDir)) {
-      return new Result(List.of(new Step("切到 " + branch, false, "工作区有未提交修改，已跳过（请先提交或暂存）")));
+      return new Result(List.of(new Step(GitLabPlusBundle.message("postMerge.checkoutTarget", branch), false, GitLabPlusBundle.message("postMerge.skip.dirty"))));
     }
-    return new Result(List.of(runGit(workDir, "切到 " + branch, "checkout", branch)));
+    return new Result(List.of(runGit(workDir, GitLabPlusBundle.message("postMerge.checkoutTarget", branch), "checkout", branch)));
   }
 
   /**

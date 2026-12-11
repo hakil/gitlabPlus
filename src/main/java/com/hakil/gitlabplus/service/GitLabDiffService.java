@@ -109,7 +109,7 @@ public final class GitLabDiffService {
       throw new GitLabClient.GitLabApiException(GitLabPlusBundle.message("error.diffRefsMissing"));
     }
     if (file == null || line == null) {
-      throw new GitLabClient.GitLabApiException("缺少文件或行定位信息");
+      throw new GitLabClient.GitLabApiException(GitLabPlusBundle.message("diff.missingPosition"));
     }
     Map<String, String> params = positionParams(refs, file, line);
     params.put("body", body == null ? "" : body);
@@ -173,7 +173,8 @@ public final class GitLabDiffService {
     ChangesPage page = loadChanges(projectPath, iid);
     if (!hasDiffRefs(page)) {
       throw new GitLabClient.GitLabApiException(
-          "GitLab 未返回完整的 diff_refs：" + JsonSupport.abbreviate(String.valueOf(page == null ? "null" : "partial"), 80));
+          GitLabPlusBundle.message("diff.incompleteRefs",
+          JsonSupport.abbreviate(String.valueOf(page == null ? "null" : "partial"), 80)));
     }
     return page;
   }

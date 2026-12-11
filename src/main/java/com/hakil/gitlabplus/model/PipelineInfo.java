@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.model;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.api.JsonSupport;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -47,17 +48,17 @@ public record PipelineInfo(String id, String status, String ref, String sha, Str
       return "";
     }
     return switch (source.trim().toLowerCase()) {
-      case "push" -> "推送";
-      case "merge_request_event" -> "MR 事件";
-      case "external_pull_request_event" -> "外部 PR";
-      case "schedule" -> "定时";
-      case "web" -> "网页";
+      case "push" -> GitLabPlusBundle.message("source.push");
+      case "merge_request_event" -> GitLabPlusBundle.message("source.mergeRequestEvent");
+      case "external_pull_request_event" -> GitLabPlusBundle.message("source.externalPullRequest");
+      case "schedule" -> GitLabPlusBundle.message("source.schedule");
+      case "web" -> GitLabPlusBundle.message("source.web");
       case "api" -> "API";
       case "pipeline" -> "Pipeline";
-      case "trigger" -> "触发器";
-      case "parent_pipeline" -> "父流水线";
+      case "trigger" -> GitLabPlusBundle.message("source.trigger");
+      case "parent_pipeline" -> GitLabPlusBundle.message("source.parentPipeline");
       case "ondemand_dast_scan" -> "DAST";
-      case "chat" -> "聊天";
+      case "chat" -> GitLabPlusBundle.message("source.chat");
       case "webide" -> "WebIDE";
       default -> source;
     };

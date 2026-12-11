@@ -3,6 +3,7 @@ package com.hakil.gitlabplus.ui;
 import com.hakil.gitlabplus.api.GitLabClient;
 import com.hakil.gitlabplus.git.BranchLister;
 import com.hakil.gitlabplus.git.GitRefresher;
+import com.hakil.gitlabplus.git.MergeConflictService;
 import com.hakil.gitlabplus.git.PostMergeActions;
 import com.hakil.gitlabplus.model.MarkdownRenderer;
 import com.hakil.gitlabplus.model.ChangesPage;
@@ -12,6 +13,7 @@ import com.hakil.gitlabplus.model.MergeRequestDetails;
 import com.hakil.gitlabplus.model.ProjectMember;
 import com.hakil.gitlabplus.service.GitLabDiffService;
 import com.hakil.gitlabplus.service.GitLabService;
+import com.hakil.gitlabplus.service.MergeRequestApi;
 import com.hakil.gitlabplus.settings.GitLabPlusSettings;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -52,6 +54,15 @@ import java.util.function.Supplier;
 public final class MergeRequestDetailPanel {
 
   private static final String NOTIFICATION_GROUP = "GitLabPlus.Notifications";
+  private static final com.intellij.openapi.diagnostic.Logger LOG =
+      com.intellij.openapi.diagnostic.Logger.getInstance(MergeRequestDetailPanel.class);
+
+  /** 普通加载的退避重试上限（1s/2s/4s）。 */
+  private static final int DEFAULT_RETRY_LIMIT = 3;
+  /** 冲突解决并推送后的重试上限（1s/2s/4s/8s/15s/15s，合计约 45 秒）。 */
+  private static final int CONFLICT_RETRY_LIMIT = 6;
+  /** 单次退避间隔上限，防止后几次间隔无限增大。 */
+  private static final int MAX_RETRY_DELAY_MS = 15_000;
 
   private final Project project;
   private final Supplier<GitLabService> serviceSupplier;
@@ -61,7 +72,7 @@ public final class MergeRequestDetailPanel {
   private final Consumer<MergeRequestDetails> onDetailsLoaded;
 
   private final JPanel root = new JPanel(new BorderLayout(0, 6));
-  private final JLabel titleLabel = new JLabel("未选择 merge request");
+  private final JLabel titleLabel = new JLabel(GitLabPlusBundle.message("detail.noSelection"));
   private final JLabel statusLabel = new JLabel(" ");
   private final JTextPane overviewPane = htmlPane();
   private final JTextPane descriptionPane = htmlPane();
@@ -96,6 +107,22 @@ public final class MergeRequestDetailPanel {
   private long generation;
   /** 可合并性计算中的退避重试次数（仅自动重试用，用户主动刷新归零）。 */
   private int retryAttempt;
+  /**
+   * 本轮最多重试几次：只有「本地解决冲突并推送」后的等待窗口才重试。
+   */
+  private int retryLimit = DEFAULT_RETRY_LIMIT;
+  /**
+   * 是否处于「刚解决冲突并已推送」的等待窗口。
+   *
+   * <p>该窗口内不只认 CHECKING/UNCHECKED，旧的 CONFLICT 也当作可能过期（push 后
+   * GitLab 重建 merge ref 期间会继续返回上次结论）——这正是「解决完冲突但界面
+   * 还说不可以合并」的直接成因。</p>
+   */
+  private boolean awaitMergeable;
+  /** 下一次加载是否先触发一次服务端重算（用户主动刷新时置位，用后即清）。 */
+  private boolean recheckOnce;
+  /** 本轮加载是否已自动重算过一次，防止「旧值 → 重算 → 仍旧值」无限循环。 */
+  private boolean recheckUsed;
   private @Nullable javax.swing.Timer retryTimer;
 
   public MergeRequestDetailPanel(Project project,
@@ -140,13 +167,13 @@ public final class MergeRequestDetailPanel {
     header.add(statusLabel, BorderLayout.SOUTH);
 
     JPanel infoPanel = new JPanel(new BorderLayout(0, 2));
-    infoPanel.add(new JLabel("概览"), BorderLayout.NORTH);
+    infoPanel.add(new JLabel(GitLabPlusBundle.message("detail.overview")), BorderLayout.NORTH);
     infoPanel.add(new JBScrollPane(overviewPane), BorderLayout.CENTER);
     infoPanel.setPreferredSize(new Dimension(360, 140));
     infoPanel.setMinimumSize(new Dimension(160, 36));
 
     JPanel descPanel = new JPanel(new BorderLayout(0, 2));
-    descPanel.add(new JLabel("描述"), BorderLayout.NORTH);
+    descPanel.add(new JLabel(GitLabPlusBundle.message("detail.description")), BorderLayout.NORTH);
     descPanel.add(new JBScrollPane(descriptionPane), BorderLayout.CENTER);
     descPanel.setPreferredSize(new Dimension(360, 80));
     descPanel.setMinimumSize(new Dimension(160, 28));
@@ -186,20 +213,20 @@ public final class MergeRequestDetailPanel {
     approveButton.addActionListener(e -> run("Approve", (service, path, id) -> service.approve(path, id)));
     revokeButton.addActionListener(e -> run("Revoke approval", (service, path, id) -> service.unapprove(path, id)));
     closeButton.addActionListener(e -> {
-      if (confirm("确定关闭 !" + iid + " ？")) {
+      if (confirm(GitLabPlusBundle.message("detail.confirm.close", iid))) {
         run("Close", (service, path, id) -> service.updateState(path, id, "CLOSE"));
       }
     });
     reopenButton.addActionListener(e -> run("Reopen", (service, path, id) -> service.updateState(path, id, "REOPEN")));
     draftButton.addActionListener(e -> toggleDraft());
     rebaseButton.addActionListener(e -> {
-      if (confirm("对 !" + iid + " 的源分支执行 rebase？")) {
+      if (confirm(GitLabPlusBundle.message("detail.confirm.rebase", iid))) {
         run("Rebase", (service, path, id) -> service.rebase(path, id));
       }
     });
     reviewersButton.addActionListener(e -> editReviewers());
     webButton.addActionListener(e -> openWeb());
-    reloadButton.addActionListener(e -> load(iid));
+    reloadButton.addActionListener(e -> refresh(iid));
   }
 
   // ------------------------------------------------------------------ 加载与渲染
@@ -222,7 +249,50 @@ public final class MergeRequestDetailPanel {
   /** 用户入口：重置退避计数后加载。 */
   public void load(@Nullable String iid) {
     retryAttempt = 0;
+    retryLimit = DEFAULT_RETRY_LIMIT;
+    awaitMergeable = false;
+    recheckOnce = false;
+    recheckUsed = false;
     loadInternal(iid);
+  }
+
+  /**
+   * 用户主动刷新：本次加载先让服务端重算可合并性。
+   *
+   * <p>普通 {@link #load} 不重算，因为 GitLab 读的是库里的 merge_status，
+   * 后台未算完时刷多少次都是同一个旧值；只有带 {@code with_merge_status_recheck}
+   * 的 REST 请求才会逼服务端先重算。该端点是 expensive operation，所以只给
+   * 「用户点刷新」这个明确意图用。</p>
+   */
+  public void refresh(@Nullable String iid) {
+    retryAttempt = 0;
+    retryLimit = DEFAULT_RETRY_LIMIT;
+    awaitMergeable = false;
+    recheckOnce = true;
+    recheckUsed = true;
+    loadInternal(iid);
+  }
+
+  /**
+   * 冲突解决后的刷新：已推送时才进入长等待窗口。
+   *
+   * <p>未推送时 GitLab 侧数据根本没变，长等只会白白发出请求，所以只刷新一次
+   * 并明确提示原因。</p>
+   */
+  private void loadAfterConflict(@Nullable String targetIid, boolean pushed) {
+    if (targetIid == null || targetIid.isBlank()) {
+      return;
+    }
+    if (!pushed) {
+      showStatus(GitLabPlusBundle.message("conflict.notPushed"));
+      load(targetIid);
+      return;
+    }
+    retryAttempt = 0;
+    retryLimit = CONFLICT_RETRY_LIMIT;
+    awaitMergeable = true;
+    recheckUsed = false;
+    loadInternal(targetIid);
   }
 
   /**
@@ -237,7 +307,7 @@ public final class MergeRequestDetailPanel {
     long requested = generation;
     if (iid == null || iid.isBlank()) {
       current = null;
-      titleLabel.setText("未选择 merge request");
+      titleLabel.setText(GitLabPlusBundle.message("detail.noSelection"));
       statusLabel.setText(" ");
       overviewPane.setText("");
       descriptionPane.setText("");
@@ -253,10 +323,21 @@ public final class MergeRequestDetailPanel {
     if (path == null || path.isBlank()) {
       return;
     }
-    setBusy(true, "加载详情…");
-    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+    setBusy(true, GitLabPlusBundle.message("status.loading", GitLabPlusBundle.message("noun.details")));
+    // 在 EDT 读取后传入后台：界面状态不应在后台线程读。
+    boolean recheck = awaitMergeable || recheckOnce;
+    recheckOnce = false;    ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
+        if (recheck) {
+          // 先让服务端重算：GraphQL 读的是库里的 merge_status，不重算就一直是旧值。
+          MergeRequestApi.MergeState state = service.recheckMergeability(path, iid);
+          LOG.info("mergeability recheck: iid=" + iid + " state=" + state);
+        }
         MergeRequestDetails details = service.loadFullDetails(path, iid);
+        LOG.info("mergeability detail: iid=" + iid
+            + " mergeable=" + details.mergeable
+            + " conflicts=" + details.conflicts
+            + " detailed=" + details.detailedMergeStatus);
         // 区分「我能批准」(canApprove) 与「我已批准」(user_has_approved)：
         // Revoke 的可用性只看后者。
         boolean approved;
@@ -271,13 +352,28 @@ public final class MergeRequestDetailPanel {
           if (requested != generation) {
             return;
           }
+          // 自动重算服务于「冲突结论可能过期」：服务端说还有冲突（conflicts=true），
+          // 或本地刚解决完并推送。冲突是可以被本地解决的，库里却可能还停在旧值
+          // （旧的 CONFLICT / broken_status），普通查询读多少次都是同一个值，
+          // 必须 with_merge_status_recheck 逼服务端先重算。
+          // 非冲突的不可合并（CI 未过、未批准、草稿）不重算，也不会出现等待描述。
+          if (!recheck && !recheckUsed && (awaitMergeable || details.conflicts)
+              && MergeabilityStatus.mayChangeAfterConflictFix(details.detailedMergeStatus)) {
+            recheckUsed = true;
+            recheckOnce = true;
+            LOG.info("mergeability auto-recheck: iid=" + details.iid
+                + " conflicts=" + details.conflicts
+                + " detailed=" + details.detailedMergeStatus);
+            loadInternal(details.iid);
+            return;
+          }
           userHasApproved = approvedFlag;
           current = details;
           render(details);
           reviewPanel.load(details.iid);
           diffPanel.load(details.iid);
           ciPanel.load(details.iid);
-          setBusy(false, "就绪");
+          setBusy(false, GitLabPlusBundle.message("status.ready"));
           if (onDetailsLoaded != null) {
             onDetailsLoaded.accept(details);
           }
@@ -289,32 +385,55 @@ public final class MergeRequestDetailPanel {
           if (requested != generation) {
             return;
           }
-          setBusy(false, "详情加载失败");
-          showError("加载详情失败", t);
+          setBusy(false, GitLabPlusBundle.message("status.loadDetailsFailed"));
+          showError(GitLabPlusBundle.message("status.loadDetailsFailedTitle"), t);
         });
       }
     });
   }
 
-  /**
-   * 可合并性仍在计算时按 1s / 2s / 4s 退避重取，最多 3 次。
+  /** 可合并性仍在计算时退避重取。
    *
-   * <p>依据：GitLab 的 detailedMergeStatus 在 CHECKING/UNCHECKED 时表示尚未算出，
-   * 此时 mergeable=false 不代表不可合并，等它算完即可。</p>
+   * <p>普通加载只对 CHECKING/UNCHECKED 重试（1s/2s/4s）；冲突解决并推送后进入
+   * 长等待窗口，旧的 CONFLICT 也当过期重取（1s/2s/4s/8s/15s/15s，合计约 45 秒），
+   * 因为 push 后 GitLab 重建 merge ref 有延迟，期间会继续返回上一次的结论。</p>
    */
   private void scheduleRetryIfPending(MergeRequestDetails details) {
-    if (!MergeabilityStatus.isPending(details.detailedMergeStatus)) {
+    // 两类场景需要退避重试：
+    // ① 本地刚解决冲突并推送（awaitMergeable）—— 会显示等待进度；
+    // ② 服务端说仍有冲突但结论是 BROKEN_STATUS 这类陈旧态 —— 静默重试，不占状态栏。
+    // 其它情况（如刚创建 MR 的 CHECKING、CI 未过）一律不重试，不出现任何等待描述。
+    boolean conflicted = details.conflicts;
+    if (!awaitMergeable && !conflicted) {
       return;
     }
-    if (retryAttempt >= 3) {
-      statusLabel.setText(GitLabPlusBundle.message("detail.mergeability.gaveUp"));
+    if (!MergeabilityStatus.mayChangeAfterConflictFix(details.detailedMergeStatus)) {
+      awaitMergeable = false;
       return;
     }
-    int delay = 1000 << retryAttempt;
+    int limit = awaitMergeable ? retryLimit : CONFLICT_RETRY_LIMIT;
+    if (retryAttempt >= limit) {
+      if (awaitMergeable) {
+        statusLabel.setText(GitLabPlusBundle.message("detail.mergeability.gaveUp"));
+      }
+      awaitMergeable = false;
+      return;
+    }
+    int delay = Math.min(1000 << retryAttempt, MAX_RETRY_DELAY_MS);
     retryAttempt++;
+    LOG.info("mergeability retry: iid=" + details.iid + " attempt=" + retryAttempt + "/" + limit
+        + " await=" + awaitMergeable + " detailed=" + details.detailedMergeStatus);
+    if (awaitMergeable) {
+      // 只有用户刚解决完冲突时才提示进度；普通打开冲突 MR 时重试在后台静默进行。
+      statusLabel.setText(GitLabPlusBundle.message("detail.mergeability.waiting",
+          retryAttempt, limit));
+    }
     retryTimer = new javax.swing.Timer(delay, e -> {
       cancelRetry();
       if (details.iid.equals(this.iid)) {
+        // 每次重试都要求服务端先重算：普通查询读的是库里已算好的值，
+        // 不重算的话，重试 6 次也只是把同一个旧值读 6 遍。
+        recheckOnce = true;
         loadInternal(this.iid);
       }
     });
@@ -357,25 +476,25 @@ public final class MergeRequestDetailPanel {
       return GitLabPlusBundle.message("detail.mergeability.yes");
     }
     // 服务端未返回该字段（老版本）时退回旧口径
-    return (d.mergeable ? "是" : "否") + (d.conflicts ? "（有冲突）" : "");
+    return mergeableText(d);
   }
 
   private String buildOverviewHtml(MergeRequestDetails d) {
     StringBuilder sb = new StringBuilder("<html><body style='font-family:sans-serif;font-size:11px'>");
-    row(sb, "状态", d.state);
-    row(sb, "分支", d.displayBranch());
-    row(sb, "作者", d.author);
-    row(sb, "指派", join(d.assignees));
-    row(sb, "审阅人", join(d.reviewers));
-    row(sb, "已批准", join(d.approvedBy));
-    row(sb, "标签", join(d.labels));
+    row(sb, GitLabPlusBundle.message("detail.label.status"), d.state);
+    row(sb, GitLabPlusBundle.message("detail.label.branches"), d.displayBranch());
+    row(sb, GitLabPlusBundle.message("detail.label.author"), d.author);
+    row(sb, GitLabPlusBundle.message("detail.label.assignees"), join(d.assignees));
+    row(sb, GitLabPlusBundle.message("detail.label.reviewers"), join(d.reviewers));
+    row(sb, GitLabPlusBundle.message("detail.label.approvedBy"), join(d.approvedBy));
+    row(sb, GitLabPlusBundle.message("detail.label.labels"), join(d.labels));
     row(sb, "CI", d.pipelineStatus);
-    row(sb, "可合并", (d.mergeable ? "是" : "否") + (d.conflicts ? "（有冲突）" : ""));
-    row(sb, "Draft", d.draft ? "是" : "否");
-    row(sb, "Squash", (d.squashOnMerge ? "默认开启" : "默认关闭") + (d.squashReadOnly ? "（项目锁定）" : ""));
-    row(sb, "创建", d.createdAt);
-    row(sb, "更新", d.updatedAt);
-    row(sb, "权限", "merge=" + d.canMerge + " approve=" + d.canApprove);
+    row(sb, GitLabPlusBundle.message("detail.label.mergeable"), mergeableText(d));
+    row(sb, GitLabPlusBundle.message("detail.label.draft"), d.draft ? GitLabPlusBundle.message("detail.value.yes") : GitLabPlusBundle.message("detail.value.no"));
+    row(sb, GitLabPlusBundle.message("detail.label.squash"), squashText(d));
+    row(sb, GitLabPlusBundle.message("detail.label.created"), d.createdAt);
+    row(sb, GitLabPlusBundle.message("detail.label.updated"), d.updatedAt);
+    row(sb, GitLabPlusBundle.message("detail.label.permissions"), "merge=" + d.canMerge + " approve=" + d.canApprove);
     sb.append("</body></html>");
     return sb.toString();
   }
@@ -400,14 +519,14 @@ public final class MergeRequestDetailPanel {
     }
     String blockReason = validateMergeable(details, squash);
     if (blockReason != null) {
-      Messages.showWarningDialog(project, blockReason, "GitLab+ 无法合并");
+      Messages.showWarningDialog(project, blockReason, GitLabPlusBundle.message("detail.cannotMergeTitle"));
       return;
     }
     MergeDialog dialog = new MergeDialog(project, details, squash);
     if (!dialog.showAndGet()) {
       return;
     }
-    setBusy(true, "合并中…");
+    setBusy(true, GitLabPlusBundle.message("status.merging"));
     boolean useSquash = dialog.squash();
     String commitMessage = dialog.commitMessage();
     String squashMessage = dialog.squashCommitMessage();
@@ -428,10 +547,10 @@ public final class MergeRequestDetailPanel {
             project, details.targetBranch, details.sourceBranch,
             settings.isCheckoutTargetAfterMerge(), settings.isDeleteLocalSourceAfterMerge());
         String message = merged
-            ? "!<b>" + details.iid + "</b> 已合并。" + fetch.message() + post.summary()
-            : "合并请求已提交，当前状态 <b>" + state + "</b>。" + fetch.message() + post.summary();
+            ? GitLabPlusBundle.message("detail.mergedNotice", details.iid, fetch.message(), post.summary())
+            : GitLabPlusBundle.message("detail.stateNotice", state, fetch.message(), post.summary());
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, merged ? "已合并" : "状态：" + state);
+          setBusy(false, merged ? GitLabPlusBundle.message("status.merged") : GitLabPlusBundle.message("status.stateIs", state));
           notify(message, merged ? NotificationType.INFORMATION : NotificationType.WARNING);
           onDataChanged.run();
           load(details.iid);
@@ -439,8 +558,8 @@ public final class MergeRequestDetailPanel {
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, "合并失败");
-          showError("合并失败", t);
+          setBusy(false, GitLabPlusBundle.message("status.mergeFailed"));
+          showError(GitLabPlusBundle.message("status.mergeFailed"), t);
         });
       }
     });
@@ -455,7 +574,7 @@ public final class MergeRequestDetailPanel {
     String sha = page.diffRefs().headSha();
     if (sha == null || sha.isBlank()) {
       throw new GitLabClient.GitLabApiException(
-          "无法获取 head sha（该 MR 可能没有代码变更），请在 GitLab 网页确认后再合并");
+          GitLabPlusBundle.message("detail.noHeadSha"));
     }
     return sha;
   }
@@ -467,7 +586,7 @@ public final class MergeRequestDetailPanel {
         (service, path, id) -> service.unapprove(path, id)), revokeButton.isEnabled());
     menu.addSeparator();
     addMenuItem(menu, GitLabPlusBundle.message("detail.action.close"), () -> {
-      if (confirm("确定关闭 !" + iid + " ？")) {
+      if (confirm(GitLabPlusBundle.message("detail.confirm.close", iid))) {
         run("Close", (service, path, id) -> service.updateState(path, id, "CLOSE"));
       }
     }, closeButton.isEnabled());
@@ -476,15 +595,66 @@ public final class MergeRequestDetailPanel {
     addMenuItem(menu, draftButton.getText(), this::toggleDraft, draftButton.isEnabled());
     menu.addSeparator();
     addMenuItem(menu, GitLabPlusBundle.message("detail.action.rebase"), () -> {
-      if (confirm("对 !" + iid + " 的源分支执行 rebase？")) {
+      if (confirm(GitLabPlusBundle.message("detail.confirm.rebase", iid))) {
         run("Rebase", (service, path, id) -> service.rebase(path, id));
       }
     }, rebaseButton.isEnabled());
     addMenuItem(menu, GitLabPlusBundle.message("detail.action.reviewers") + "...", this::editReviewers, reviewersButton.isEnabled());
     menu.addSeparator();
+    MergeRequestDetails details = current;
+    MergeConflictService sessions = MergeConflictService.getInstance(project);
+    boolean active = details != null && sessions.activeFor(details.iid);
+    boolean conflicted = details != null && details.isOpen() && details.conflicts;
+    addMenuItem(menu, GitLabPlusBundle.message("detail.action.resolveConflict"),
+        () -> startLocalConflict(details), !active && conflicted && !busy);
+    addMenuItem(menu, GitLabPlusBundle.message("detail.action.finishConflict"),
+        this::finishLocalConflict, active && !busy);
+    addMenuItem(menu, GitLabPlusBundle.message("detail.action.abortConflict"),
+        this::abortLocalConflict, active && !busy);
+    menu.addSeparator();
     addMenuItem(menu, GitLabPlusBundle.message("detail.action.openWeb"), this::openWeb, webButton.isEnabled());
-    addMenuItem(menu, GitLabPlusBundle.message("detail.action.refreshDetails"), () -> load(iid), reloadButton.isEnabled());
+    addMenuItem(menu, GitLabPlusBundle.message("detail.action.refreshDetails"), () -> refresh(iid), reloadButton.isEnabled());
     menu.show(moreButton, 0, moreButton.getHeight());
+  }
+
+  /** 本地解决冲突入口：先定位仓库，再交给 IDEA 原生 merge 面板。 */
+  private void startLocalConflict(@Nullable MergeRequestDetails details) {
+    if (details == null) {
+      return;
+    }
+    String path = projectPathSupplier.get();
+    if (path == null || path.isBlank()) {
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("conflict.noProject"),
+                                 GitLabPlusBundle.message("conflict.title"));
+      return;
+    }
+    java.io.File workDir = BranchLister.workDirFor(project, path);
+    MergeConflictFlow.start(project, details, workDir, path, this::showStatus,
+                            pushed -> reloadDetails(details.iid),
+                            // 自动提交与手动提交必须同一条刷新路径：只有 loadAfterConflict
+                            // 会进入 awaitMergeable 窗口（recheck + 退避重试），
+                            // 普通 reloadDetails 不会，于是“解决完冲突但界面还说不可以合并”。
+                            pushed -> loadAfterConflict(details.iid, pushed));
+  }
+
+  private void finishLocalConflict() {
+    MergeConflictFlow.finish(project, this::showStatus, pushed -> loadAfterConflict(iid, pushed));
+  }
+
+  private void abortLocalConflict() {
+    MergeConflictFlow.abort(project, this::showStatus, pushed -> reloadDetails(iid));
+  }
+
+  private void reloadDetails(@Nullable String targetIid) {
+    if (targetIid != null && !targetIid.isBlank()) {
+      load(targetIid);
+    }
+  }
+
+  private void showStatus(String text) {
+    if (text != null && !text.isBlank()) {
+      statusLabel.setText(text);
+    }
   }
 
   private static void addMenuItem(JPopupMenu menu, String text, Runnable action, boolean enabled) {
@@ -496,26 +666,26 @@ public final class MergeRequestDetailPanel {
 
   private @Nullable String validateMergeable(MergeRequestDetails details, boolean squash) {
     if (!details.isOpen()) {
-      return "该 merge request 当前状态为 " + details.state + "，无法合并。";
+      return GitLabPlusBundle.message("detail.block.notOpen", details.state);
     }
     if (!details.canMerge) {
-      return "当前 token 所属账号没有该 MR 的合并权限。";
+      return GitLabPlusBundle.message("detail.block.noPermission");
     }
     if (details.draft) {
-      return "该 merge request 仍是 Draft，需先标记为 Ready 才能合并。";
+      return GitLabPlusBundle.message("detail.block.draft");
     }
     // 计算中优先判定：此时 conflicts 与 mergeable 都不可信（checking 恒为 false）
     if (MergeabilityStatus.isPending(details.detailedMergeStatus)) {
       return GitLabPlusBundle.message("detail.mergeability.pending");
     }
     if (details.conflicts) {
-      return "该 merge request 存在冲突，无法合并。";
+      return GitLabPlusBundle.message("detail.block.conflict");
     }
     if (!details.mergeable) {
-      return "GitLab 报告该 merge request 当前不可合并（mergeable=false）。";
+      return GitLabPlusBundle.message("detail.block.notMergeable");
     }
     if (squash && details.squashReadOnly && !details.squashOnMerge) {
-      return "该项目的 squash 设置不允许在合并时更改，无法执行 squash and merge。";
+      return GitLabPlusBundle.message("detail.block.squashLocked");
     }
     return null;
   }
@@ -525,7 +695,7 @@ public final class MergeRequestDetailPanel {
     if (details == null) {
       return;
     }
-    run(details.draft ? "标记 Ready" : "设为 Draft",
+    run(GitLabPlusBundle.message(details.draft ? "detail.action.ready" : "detail.action.draft"),
         (service, path, id) -> service.setDraft(path, id, !details.draft));
   }
 
@@ -537,14 +707,14 @@ public final class MergeRequestDetailPanel {
     if (details == null || service == null || path == null || path.isBlank()) {
       return;
     }
-    setBusy(true, "加载项目成员…");
+    setBusy(true, GitLabPlusBundle.message("status.loading", GitLabPlusBundle.message("noun.members")));
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
         List<ProjectMember> members = service.listProjectMembers(path);
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, "就绪");
+          setBusy(false, GitLabPlusBundle.message("status.ready"));
           if (members.isEmpty()) {
-            Messages.showWarningDialog("没有取到项目成员（可能是权限或项目路径不对）", "设置审阅人");
+            Messages.showWarningDialog(GitLabPlusBundle.message("detail.membersEmpty"), GitLabPlusBundle.message("detail.action.reviewers"));
             return;
           }
           ReviewerPickerDialog dialog =
@@ -553,13 +723,13 @@ public final class MergeRequestDetailPanel {
             return;
           }
           List<String> usernames = dialog.selectedUsernames();
-          run("设置审阅人", (svc, p, id) -> svc.setReviewers(p, id, usernames));
+          run(GitLabPlusBundle.message("detail.action.reviewers"), (svc, p, id) -> svc.setReviewers(p, id, usernames));
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, "加载成员失败");
-          Messages.showErrorDialog("加载项目成员失败：" + t.getMessage(), "设置审阅人");
+          setBusy(false, GitLabPlusBundle.message("status.loadMembersFailed"));
+          Messages.showErrorDialog(GitLabPlusBundle.message("detail.membersFailed", t.getMessage()), GitLabPlusBundle.message("detail.action.reviewers"));
         });
       }
     });
@@ -588,16 +758,16 @@ public final class MergeRequestDetailPanel {
       try {
         action.execute(service, path, details.iid);
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, label + " 完成");
-          notify("!" + details.iid + " " + label + " 成功", NotificationType.INFORMATION);
+          setBusy(false, GitLabPlusBundle.message("status.actionDone", label));
+          notify(GitLabPlusBundle.message("detail.actionSucceeded", details.iid, label), NotificationType.INFORMATION);
           onDataChanged.run();
           load(details.iid);
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, label + " 失败");
-          showError(label + " 失败", t);
+          setBusy(false, GitLabPlusBundle.message("status.actionFailed", label));
+          showError(GitLabPlusBundle.message("status.actionFailed", label), t);
         });
       }
     });
@@ -624,7 +794,8 @@ public final class MergeRequestDetailPanel {
     closeButton.setEnabled(open && d.canUpdate);
     reopenButton.setEnabled(has && !d.isOpen() && !d.isMerged() && d.canUpdate);
     draftButton.setEnabled(open && d.canUpdate);
-    draftButton.setText(has && d.draft ? "标记 Ready" : "设为 Draft");
+    draftButton.setText(has && d.draft
+        ? GitLabPlusBundle.message("detail.action.ready") : GitLabPlusBundle.message("detail.action.draft"));
     rebaseButton.setEnabled(has && open);
     reviewersButton.setEnabled(has && d.canUpdate);
     webButton.setEnabled(has && d.webUrl != null && !d.webUrl.isBlank());
@@ -662,6 +833,23 @@ public final class MergeRequestDetailPanel {
     }
     String message = cur.getMessage();
     return message == null || message.isBlank() ? cur.getClass().getSimpleName() : message;
+  }
+
+
+  /** 可合并性的展示文本：是/否 + 是否还有冲突。 */
+  private static String mergeableText(MergeRequestDetails d) {
+    String base = d.mergeable
+        ? GitLabPlusBundle.message("detail.value.yes")
+        : GitLabPlusBundle.message("detail.value.no");
+    return d.conflicts ? base + GitLabPlusBundle.message("detail.value.withConflicts") : base;
+  }
+
+  /** squash 策略的展示文本。 */
+  private static String squashText(MergeRequestDetails d) {
+    String base = d.squashOnMerge
+        ? GitLabPlusBundle.message("detail.value.squashOn")
+        : GitLabPlusBundle.message("detail.value.squashOff");
+    return d.squashReadOnly ? base + GitLabPlusBundle.message("detail.value.projectLocked") : base;
   }
 
   private static String join(List<String> values) {

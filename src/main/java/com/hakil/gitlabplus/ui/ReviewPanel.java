@@ -90,7 +90,8 @@ public final class ReviewPanel {
       public Component getListCellRendererComponent(JList<?> jList, Object value, int index,
                                                     boolean selected, boolean focused) {
         String text = value instanceof Discussion d
-            ? (d.resolved() ? "[已解决] " : "") + d.firstAuthor() + "：" + oneLine(d.firstBody(), 70)
+            ? (d.resolved() ? GitLabPlusBundle.message("review.resolvedPrefix") : "") + d.firstAuthor()
+              + GitLabPlusBundle.message("review.authorSeparator") + oneLine(d.firstBody(), 70)
             : String.valueOf(value);
         return super.getListCellRendererComponent(jList, text, index, selected, focused);
       }
@@ -136,7 +137,7 @@ public final class ReviewPanel {
     replyButton.addActionListener(e -> reply());
     commentButton.addActionListener(e -> addComment());
     showActivityCheck.addActionListener(e -> refillList());
-    showActivityCheck.setToolTipText("显示 add commit / changed description 等系统动态（默认隐藏）");
+    showActivityCheck.setToolTipText(GitLabPlusBundle.message("review.showActivityHint"));
     updateButtons();
   }
 
@@ -174,7 +175,7 @@ public final class ReviewPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadFailed", GitLabPlusBundle.message("noun.discussions")));
-          showError("加载讨论失败", t);
+          showError(GitLabPlusBundle.message("status.loadFailed", GitLabPlusBundle.message("noun.discussions")), t);
         });
       }
     });
@@ -204,7 +205,7 @@ public final class ReviewPanel {
       list.setSelectedIndex(0);
     }
     if (hidden > 0) {
-      statusLabel.setText("已隐藏 " + hidden + " 条系统动态（勾选「显示动态」可查看）");
+      statusLabel.setText(GitLabPlusBundle.message("review.hiddenActivity", hidden));
     }
     updateButtons();
   }
@@ -212,7 +213,7 @@ public final class ReviewPanel {
   private void renderSelected() {
     Discussion selected = list.getSelectedValue();
     if (selected == null) {
-      detailPane.setText("<html><body style='font-family:sans-serif;font-size:11px'>选择左侧讨论查看详情</body></html>");
+      detailPane.setText(GitLabPlusBundle.message("review.noSelection"));
       updateButtons();
       return;
     }
@@ -239,12 +240,12 @@ public final class ReviewPanel {
       return;
     }
     String body = Messages.showMultilineInputDialog(
-        project, "回复 " + selected.firstAuthor() + " 的这条讨论：", "回复讨论",
+        project, GitLabPlusBundle.message("review.replyTitle", selected.firstAuthor()), GitLabPlusBundle.message("review.reply"),
         "", Messages.getQuestionIcon(), null);
     if (body == null || body.isBlank()) {
       return;
     }
-    run("回复讨论", (review, path, mrIid) -> {
+    run(GitLabPlusBundle.message("review.reply"), (review, path, mrIid) -> {
       review.reply(path, mrIid, selected.id, body.trim());
       return true;
     }, null);
@@ -252,7 +253,7 @@ public final class ReviewPanel {
 
   private void addComment() {
     String body = Messages.showMultilineInputDialog(
-        project, "对 !" + iid + " 发表评论（将创建新的讨论）：", "发表评论",
+        project, GitLabPlusBundle.message("review.commentTitle", iid), GitLabPlusBundle.message("review.comment"),
         "", Messages.getQuestionIcon(), null);
     if (body == null || body.isBlank()) {
       return;
@@ -269,14 +270,14 @@ public final class ReviewPanel {
         review.addDiscussion(path, mrIid, body.trim());
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.commentPosted"));
-          notify("评论已发表", NotificationType.INFORMATION);
+          notify(GitLabPlusBundle.message("status.commentPosted"), NotificationType.INFORMATION);
           reload();
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.commentFailed"));
-          showError("发表评论失败", t);
+          showError(GitLabPlusBundle.message("status.commentFailed"), t);
         });
       }
     });
@@ -310,7 +311,7 @@ public final class ReviewPanel {
     }
     Discussion.Note target = awardTargetNote(selected);
     if (target == null) {
-      statusLabel.setText("该讨论只有系统消息，没有可点赞的评论");
+      statusLabel.setText(GitLabPlusBundle.message("review.onlySystemNotes"));
       return;
     }
     setBusy(true, GitLabPlusBundle.message("status.switchingReaction"));
@@ -333,14 +334,14 @@ public final class ReviewPanel {
         }
         boolean removed = mine != null;
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, removed ? "已取消 👍" : "已点赞 👍");
+          setBusy(false, GitLabPlusBundle.message(removed ? "review.reactionRemoved" : "review.reactionAdded"));
           reload();
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.reactionFailed"));
-          showError("点赞失败", t);
+          showError(GitLabPlusBundle.message("status.reactionFailed"), t);
         });
       }
     });
@@ -379,7 +380,7 @@ public final class ReviewPanel {
       try {
         action.execute(review, path, mrIid);
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, label + " 完成");
+          setBusy(false, GitLabPlusBundle.message("status.actionDone", label));
           if (onSuccess != null) {
             onSuccess.run();
           }
@@ -388,8 +389,8 @@ public final class ReviewPanel {
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, label + " 失败");
-          showError(label + " 失败", t);
+          setBusy(false, GitLabPlusBundle.message("status.actionFailed", label));
+          showError(GitLabPlusBundle.message("status.actionFailed", label), t);
         });
       }
     });

@@ -174,7 +174,7 @@ public final class GitLabClient {
     }
     catch (RuntimeException e) {
       throw new GitLabApiException(
-          "解析 REST 响应失败：" + JsonSupport.abbreviate(response, 200) + " @ " + path, e);
+          GitLabPlusBundle.message("api.parseRestFailed", JsonSupport.abbreviate(response, 200), path), e);
     }
   }
 
@@ -188,7 +188,7 @@ public final class GitLabClient {
     }
     catch (RuntimeException e) {
       throw new GitLabApiException(
-          "解析 REST 响应失败：" + JsonSupport.abbreviate(response, 200) + " @ " + path, e);
+          GitLabPlusBundle.message("api.parseRestFailed", JsonSupport.abbreviate(response, 200), path), e);
     }
   }
 

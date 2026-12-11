@@ -13,6 +13,7 @@ import com.hakil.gitlabplus.model.MergeRequestFilter;
 import com.hakil.gitlabplus.model.MergeRequestInfo;
 import com.hakil.gitlabplus.model.TemplateRenderer;
 import com.hakil.gitlabplus.service.GitLabService;
+import com.hakil.gitlabplus.service.MergeRequestApi;
 import com.hakil.gitlabplus.service.SelfCheckService;
 import com.hakil.gitlabplus.settings.GitLabPlusSettings;
 import com.intellij.notification.NotificationGroupManager;
@@ -79,6 +80,9 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
   private final JButton selfCheckButton = new JButton(GitLabPlusBundle.message("list.selfCheck"));
   private final JButton createButton = new JButton("+ " + GitLabPlusBundle.message("list.newMr"));
   private final JButton loadMoreButton = new JButton(GitLabPlusBundle.message("list.loadMore"));
+
+  /** 用户刷新列表后最多对多少条「疑似过期」的 MR 做强制重算（GitLab 侧是 expensive）。 */
+  private static final int MAX_RECHECK_ROWS = 5;
   private final JComboBox<String> stateCombo =
       new JComboBox<>(MergeRequestFilter.STATES.toArray(new String[0]));
   private final JTextField searchField = new JTextField(16);
@@ -133,7 +137,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     projectCombo.setEditable(true);
     projectCombo.setPreferredSize(new Dimension(240, projectCombo.getPreferredSize().height));
     projectCombo.setMinimumSize(new Dimension(140, projectCombo.getPreferredSize().height));
-    projectCombo.setToolTipText("当前 IDEA 中所有 Git 仓库对应的 GitLab 项目；也可以直接输入其他项目全路径");
+    projectCombo.setToolTipText(GitLabPlusBundle.message("list.projectTooltip"));
     projectCombo.addActionListener(e -> onProjectChanged());
     top.add(projectCombo);
     top.add(new JLabel(GitLabPlusBundle.message("list.state") + ":"));
@@ -254,12 +258,12 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     String projectPath = currentProjectPath();
     if (server.isEmpty() || token == null || token.isBlank()) {
       Messages.showWarningDialog(project,
-          "请先配置 GitLab 服务器与 Access Token（Settings | Tools | GitLab+ Merge Tool）。",
-          "GitLab+ 自检");
+          GitLabPlusBundle.message("selfCheck.noConfig"),
+          GitLabPlusBundle.message("dialog.selfCheck"));
       return;
     }
     if (projectPath.isEmpty()) {
-      Messages.showWarningDialog(project, "请先填写项目全路径。", "GitLab+ 自检");
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("selfCheck.noProject"), GitLabPlusBundle.message("dialog.selfCheck"));
       return;
     }
     setBusy(true, GitLabPlusBundle.message("status.selfChecking"));
@@ -271,14 +275,14 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.selfCheckFailed"));
-          showError("自检失败", t);
+          showError(GitLabPlusBundle.message("selfCheck.failed"), t);
         });
         return;
       }
       String report = SelfCheckService.report(steps);
       UIUtil.invokeLaterIfNeeded(() -> {
         setBusy(false, GitLabPlusBundle.message("status.selfCheckDone"));
-        Messages.showInfoMessage(project, report, "GitLab+ 自检结果");
+        Messages.showInfoMessage(project, report, GitLabPlusBundle.message("dialog.selfCheckResult"));
       });
     });
   }
@@ -291,27 +295,21 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     }
     String path = currentProjectPath();
     if (path.isEmpty()) {
-      Messages.showWarningDialog(project, "请先选择或填写项目全路径。", "GitLab+ 新建 MR");
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("create.noProject"), GitLabPlusBundle.message("dialog.createMr"));
       return;
     }
     String source = BranchLister.currentBranch(project, path);
     if (source == null) {
       Messages.showWarningDialog(project,
-                                 "未找到与项目 " + path + " 匹配的本地 Git 仓库，无法创建 merge request。\n\n"
-                                     + "可能原因：\n"
-                                     + "  1) 该项目的 remote 未配置在本机任何仓库中；\n"
-                                     + "  2) 工程内有多个仓库，但没有任何一个的 remote 指向 " + path + "。\n\n"
-                                     + "请检查设置里的「项目全路径」，或在 IDEA 中打开对应的仓库。",
-                                 "GitLab+ 新建 MR");
+                                 GitLabPlusBundle.message("create.repoMissing", path),
+                                 GitLabPlusBundle.message("dialog.createMr"));
       return;
     }
     java.io.File workDir = BranchLister.workDirFor(project, path);
     if (workDir == null) {
       Messages.showWarningDialog(project,
-                                 "无法确定与项目 " + path + " 对应的本地仓库，已停止。\n\n"
-                                     + "工程内有多个 Git 仓库且都无法匹配该项目路径，猜测会推错仓库"
-                                     + "（报错形如 src refspec ... does not match any）。",
-                                 "GitLab+ 新建 MR");
+                                 GitLabPlusBundle.message("create.repoAmbiguous", path),
+                                 GitLabPlusBundle.message("dialog.createMr"));
       return;
     }
     BranchLister.Branches branches = BranchLister.forProject(project, path);
@@ -339,8 +337,8 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     String sourceBranch = dialog.sourceBranch();
     if (!branches.isLocal(sourceBranch) && !branches.isRemote(sourceBranch)) {
       Messages.showWarningDialog(project,
-                                 "分支 " + sourceBranch + " 在本地与远程都不存在，请重新选择源分支。",
-                                 "GitLab+ 新建 MR");
+                                 GitLabPlusBundle.message("create.sourceMissing", sourceBranch),
+                                 GitLabPlusBundle.message("dialog.createMr"));
       return;
     }
     PropertiesComponent.getInstance().setValue(KEY_TARGET_BRANCH, target);
@@ -348,7 +346,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     // 仅远程分支（本地无该 ref）直接创建 MR；对它 push 会报 src refspec ... does not match any。
     // 且必须用与分支列表同源的 workDir，否则会推到别的仓库。
     boolean needsPush = BranchLister.needsPush(branches, workDir, sourceBranch);
-    setBusy(true, needsPush ? "推送 " + sourceBranch + "…" : "创建 merge request…");
+    setBusy(true, needsPush ? GitLabPlusBundle.message("status.pushing", sourceBranch) : GitLabPlusBundle.message("status.creatingMr"));
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
         // 本地分支未推送时先推送：拒绝（远程有新提交）则停下，要求先 Pull 解决冲突
@@ -357,8 +355,8 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
           if (!push.pushed()) {
             String advice = BranchPusher.advice(push, sourceBranch);
             UIUtil.invokeLaterIfNeeded(() -> {
-              setBusy(false, push.rejected() ? "推送被拒绝，未创建 MR" : "推送失败，未创建 MR");
-              Messages.showErrorDialog(project, advice, "GitLab+ 需要先推送");
+              setBusy(false, push.rejected() ? GitLabPlusBundle.message("status.pushRejected") : GitLabPlusBundle.message("status.pushFailed"));
+              Messages.showErrorDialog(project, advice, GitLabPlusBundle.message("dialog.needPush"));
             });
             return;
           }
@@ -387,7 +385,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
           NotificationGroupManager.getInstance()
               .getNotificationGroup(NOTIFICATION_GROUP)
               .createNotification("GitLab+",
-                                 "已创建 merge request !" + created.iid()
+                                 GitLabPlusBundle.message("status.mrCreated", created.iid())
                                      + (created.webUrl() == null || created.webUrl().isBlank()
                                             ? "" : "\n" + created.webUrl()),
                                  NotificationType.INFORMATION)
@@ -410,7 +408,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.actionFailed", GitLabPlusBundle.message("list.newMr")));
-          showError("创建 merge request 失败", t);
+          showError(GitLabPlusBundle.message("status.createMrFailed"), t);
         });
       }
     });
@@ -438,7 +436,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
 
   private void applyFilter() {
     tableModel.setFilter(searchField.getText());
-    filterLabel.setText("已显示 " + tableModel.visibleCount() + " / " + tableModel.totalCount() + " 条");
+    filterLabel.setText(GitLabPlusBundle.message("list.shownRatio", tableModel.visibleCount(), tableModel.totalCount()));
   }
 
   private void prefillFromSettings() {
@@ -458,7 +456,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
       updateServerLabel();
       return;
     }
-    statusLabel.setText("未能从 git remote 解析项目路径，请手动填写");
+    statusLabel.setText(GitLabPlusBundle.message("list.remoteUnparsed"));
     updateServerLabel();
   }
 
@@ -591,12 +589,12 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     String server = currentServerUrl();
     String token = settings.getToken();
     if (server.isEmpty()) {
-      Messages.showWarningDialog(project, "请先填写 GitLab 服务器地址", "GitLab+");
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("settings.noServer"), "GitLab+");
       return null;
     }
     if (token == null || token.isBlank()) {
       Messages.showWarningDialog(project,
-          "未配置 Access Token。请到 Settings | Tools | GitLab+ Merge Tool 填写（需 api 权限）。",
+          GitLabPlusBundle.message("settings.noToken"),
           "GitLab+");
       return null;
     }
@@ -619,6 +617,43 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     return value;
   }
 
+  /**
+   * 用户刷新列表后，对「服务端说还有冲突、但本地可能已经解决」的行在后台重算。
+   *
+   * <p>只挑 {@code conflicts=true} 的行：冲突是可被本地解决的，库里可能还停在旧结论
+   * （{@code broken_status} / 旧的 {@code CONFLICT}）。CI 未过、未批准这类不可合并
+   * 与冲突无关，重算没意义，反而把刷新拖慢。</p>
+   */
+  private void recheckStaleRows(GitLabService service, String projectPath,
+                                List<MergeRequestInfo> rows) {
+    List<MergeRequestInfo> suspects = new ArrayList<>();
+    for (MergeRequestInfo info : rows) {
+      if (suspects.size() >= MAX_RECHECK_ROWS) {
+        break;
+      }
+      if (!info.mergeable && info.conflicts && "opened".equalsIgnoreCase(info.state)) {
+        suspects.add(info);
+      }
+    }
+    if (suspects.isEmpty()) {
+      return;
+    }
+    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      for (MergeRequestInfo info : suspects) {
+        try {
+          MergeRequestApi.MergeState state = service.recheckMergeability(projectPath, info.iid);
+          if (state != null) {
+            UIUtil.invokeLaterIfNeeded(() -> tableModel.updateMergeable(info.iid, state.mergeable()));
+            LOG.info("list mergeability recheck: iid=" + info.iid + " state=" + state);
+          }
+        }
+        catch (RuntimeException e) {
+          LOG.info("list mergeability recheck failed: iid=" + info.iid + " " + e.getMessage());
+        }
+      }
+    });
+  }
+
   /** 加载列表；用户刷新时把当前输入写回配置。 */
   private void reload(boolean fromUser) {
     if (fromUser) {
@@ -631,7 +666,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     }
     String projectPath = currentProjectPath();
     if (projectPath.isEmpty()) {
-      Messages.showWarningDialog(project, "请填写项目全路径，例如 group/sub/project", "GitLab+");
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("settings.noProjectPath"), "GitLab+");
       return;
     }
     lastLoadedPath = projectPath;
@@ -649,12 +684,15 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
           hasNextPage = page.hasNextPage();
           setBusy(false, describeCount());
           updateButtons();
+          if (fromUser) {
+            recheckStaleRows(service, projectPath, page.items());
+          }
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadFailed", GitLabPlusBundle.message("noun.mr")) + "：" + rootMessage(t));
-          showError("加载 merge request 失败", t);
+          showError(GitLabPlusBundle.message("status.loadMrFailed"), t);
         });
       }
     });
@@ -687,18 +725,18 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadMoreFailed") + "：" + rootMessage(t));
-          showError("加载更多失败", t);
+          showError(GitLabPlusBundle.message("status.loadMoreFailed"), t);
         });
       }
     });
   }
 
   private String describeCount() {
-    String base = "共 " + tableModel.totalCount() + " 条";
+    String base = GitLabPlusBundle.message("list.total", tableModel.totalCount());
     if (tableModel.visibleCount() != tableModel.totalCount()) {
-      base += "（筛选后 " + tableModel.visibleCount() + "）";
+      base += GitLabPlusBundle.message("list.filteredSuffix", tableModel.visibleCount());
     }
-    return hasNextPage ? base + "，还有更多" : base;
+    return hasNextPage ? base + GitLabPlusBundle.message("list.moreSuffix") : base;
   }
 
 
@@ -720,7 +758,13 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
 
   /** 表格模型：累积分页数据 + 客户端搜索过滤。 */
   private static final class MergeRequestTableModel extends AbstractTableModel {
-    private final String[] columns = {"!", "标题", "分支", "状态", "可合并", "Draft"};
+    private final String[] columns = {
+      GitLabPlusBundle.message("list.column.number"),
+      GitLabPlusBundle.message("list.column.title"),
+      GitLabPlusBundle.message("list.column.branches"),
+      GitLabPlusBundle.message("list.column.state"),
+      GitLabPlusBundle.message("list.column.mergeable"),
+      GitLabPlusBundle.message("list.column.draft")};
     private final List<MergeRequestInfo> allRows = new ArrayList<>();
     private final List<MergeRequestInfo> visibleRows = new ArrayList<>();
     /**
@@ -820,8 +864,9 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
         case 1 -> info.shortTitle();
         case 2 -> info.displayBranch();
         case 3 -> info.state;
-        case 4 -> mergeableOverrides.getOrDefault(info.iid, info.mergeable) ? "是" : "否";
-        case 5 -> info.draft ? "是" : "";
+        case 4 -> mergeableOverrides.getOrDefault(info.iid, info.mergeable)
+          ? GitLabPlusBundle.message("detail.value.yes") : GitLabPlusBundle.message("detail.value.no");
+        case 5 -> info.draft ? GitLabPlusBundle.message("detail.value.yes") : "";
         default -> "";
       };
     }

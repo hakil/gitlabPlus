@@ -1,6 +1,7 @@
 package com.hakil.gitlabplus.settings;
 
 import com.hakil.gitlabplus.git.GitProjectResolver;
+import com.hakil.gitlabplus.git.MergeDirection;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.i18n.LanguageService;
 import com.hakil.gitlabplus.model.ProjectSelection;
@@ -53,6 +54,7 @@ public final class GitLabPlusConfigurable implements Configurable {
   private JComboBox<String> languageCombo;
   private JCheckBox defaultRemoveSourceCheck;
   private JCheckBox defaultSquashCheck;
+  private JComboBox<MergeDirection> mergeDirectionCombo;
   private DefaultListModel<String> remoteProjectModel;
   private DefaultListModel<String> dropdownProjectModel;
   @Override
@@ -93,6 +95,17 @@ public final class GitLabPlusConfigurable implements Configurable {
     defaultStateCombo = new JComboBox<>(new String[]{"all", "opened", "merged", "closed"});
     defaultRemoveSourceCheck = new JCheckBox(GitLabPlusBundle.message("settings.defaultRemoveSource"));
     defaultSquashCheck = new JCheckBox(GitLabPlusBundle.message("settings.defaultSquash"));
+    mergeDirectionCombo = new JComboBox<>(MergeDirection.values());
+    mergeDirectionCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
+      @Override
+      public java.awt.Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                             boolean isSelected, boolean cellHasFocus) {
+        super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+        setText(value instanceof MergeDirection direction
+            ? GitLabPlusBundle.message(direction.labelKey()) : "");
+        return this;
+      }
+    });
     languageCombo = new JComboBox<>(new String[]{
         GitLabPlusBundle.message("settings.languageAuto"),
         GitLabPlusBundle.message("settings.languageZh"),
@@ -120,6 +133,8 @@ public final class GitLabPlusConfigurable implements Configurable {
         .addLabeledComponent(new JLabel(GitLabPlusBundle.message("settings.defaultState")), defaultStateCombo, 1, false)
         .addComponent(defaultRemoveSourceCheck, 1)
         .addComponent(defaultSquashCheck, 1)
+        .addLabeledComponent(new JLabel(GitLabPlusBundle.message("settings.mergeDirection")), mergeDirectionCombo, 1, false)
+        .addComponent(new JLabel(GitLabPlusBundle.message("settings.mergeDirectionHint")))
         .addSeparator(10)
         .addComponent(new JLabel(GitLabPlusBundle.message("settings.projects")))
         .addComponent(buildProjectSelector(), 1)
@@ -143,8 +158,8 @@ public final class GitLabPlusConfigurable implements Configurable {
     List<OfficialGitLabTokenImporter.ImportedAccount> accounts = OfficialGitLabTokenImporter.importAccounts();
     if (accounts.isEmpty()) {
       Messages.showInfoMessage(
-          "未找到内置 GitLab 插件的账户或凭据。\n请先在内置 GitLab 插件里登录，或手动填写 Token。",
-          "GitLab+ 导入 Token");
+          GitLabPlusBundle.message("importToken.noAccount"),
+          GitLabPlusBundle.message("importToken.title"));
       return;
     }
     String currentServer = serverField.getText() == null ? "" : serverField.getText().trim();
@@ -159,9 +174,8 @@ public final class GitLabPlusConfigurable implements Configurable {
     serverField.setText(chosen.serverUrl());
     tokenField.setText(chosen.token());
     Messages.showInfoMessage(
-        "已导入账户：" + chosen.accountName() + "（" + chosen.serverUrl() + "）\n"
-            + "请点 Apply 保存后再刷新列表。",
-        "GitLab+ 导入 Token");
+        GitLabPlusBundle.message("importToken.imported", chosen.accountName(), chosen.serverUrl()),
+        GitLabPlusBundle.message("importToken.title"));
   }
 
   /** 语言下拉的当前值（auto / zh / en）。 */
@@ -221,6 +235,7 @@ public final class GitLabPlusConfigurable implements Configurable {
         || !Objects.equals(selected(defaultStateCombo), settings.getDefaultMrState())
         || defaultRemoveSourceCheck.isSelected() != settings.isDefaultRemoveSourceBranch()
         || defaultSquashCheck.isSelected() != settings.isDefaultSquashOnMerge()
+        || mergeDirectionCombo.getSelectedItem() != settings.getMergeConflictDirection()
         || !dropdownValues().equals(settings.getDropdownProjects())
         || !Objects.equals(languageValue(), LanguageService.getInstance().getLanguage());
   }
@@ -246,6 +261,7 @@ public final class GitLabPlusConfigurable implements Configurable {
     settings.setDefaultMrState(selected(defaultStateCombo));
     settings.setDefaultRemoveSourceBranch(defaultRemoveSourceCheck.isSelected());
     settings.setDefaultSquashOnMerge(defaultSquashCheck.isSelected());
+    settings.setMergeConflictDirection((MergeDirection) mergeDirectionCombo.getSelectedItem());
     settings.setDropdownProjects(dropdownValues());
     String previousLanguage = LanguageService.getInstance().getLanguage();
     LanguageService.getInstance().setLanguage(languageValue());
@@ -275,6 +291,7 @@ public final class GitLabPlusConfigurable implements Configurable {
     defaultStateCombo.setSelectedItem(settings.getDefaultMrState());
     defaultRemoveSourceCheck.setSelected(settings.isDefaultRemoveSourceBranch());
     defaultSquashCheck.setSelected(settings.isDefaultSquashOnMerge());
+    mergeDirectionCombo.setSelectedItem(settings.getMergeConflictDirection());
     resetProjectLists();
     resetLanguageCombo();
   }
@@ -295,6 +312,7 @@ public final class GitLabPlusConfigurable implements Configurable {
     defaultStateCombo = null;
     defaultRemoveSourceCheck = null;
     defaultSquashCheck = null;
+    mergeDirectionCombo = null;
     languageCombo = null;
     remoteProjectModel = null;
     dropdownProjectModel = null;
@@ -324,12 +342,12 @@ public final class GitLabPlusConfigurable implements Configurable {
     JButton refresh = new JButton(GitLabPlusBundle.message("settings.refreshRemote"));
     JButton fillAll = new JButton(GitLabPlusBundle.message("settings.moveAll"));
 
-    toDropdown.setToolTipText("把选中的可用项目加入下拉列表");
-    toRemote.setToolTipText("从下拉列表移回可用项目");
-    up.setToolTipText("上移（影响工具窗口下拉的先后）");
-    down.setToolTipText("下移（影响工具窗口下拉的先后）");
-    refresh.setToolTipText("重新扫描 IDEA 中的 Git 仓库，新项目放入左侧可用列表");
-    fillAll.setToolTipText("把所有可用项目放入下拉列表");
+    toDropdown.setToolTipText(GitLabPlusBundle.message("settings.tip.toDropdown"));
+    toRemote.setToolTipText(GitLabPlusBundle.message("settings.tip.toRemote"));
+    up.setToolTipText(GitLabPlusBundle.message("settings.tip.up"));
+    down.setToolTipText(GitLabPlusBundle.message("settings.tip.down"));
+    refresh.setToolTipText(GitLabPlusBundle.message("settings.tip.refresh"));
+    fillAll.setToolTipText(GitLabPlusBundle.message("settings.tip.fillAll"));
 
     toDropdown.addActionListener(e -> moveSelected(remoteList, remoteProjectModel,
                                                    dropdownProjectModel, dropdownProjectModel.size()));

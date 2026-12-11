@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.api;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -41,7 +42,7 @@ public final class MergeRequestCapabilities {
         "detailedMergeStatus", "createdAt", "updatedAt",
       "shouldRemoveSourceBranch", "forceRemoveSourceBranch", "squashOnMerge", "squashReadOnly",
       "defaultMergeCommitMessage", "defaultSquashCommitMessage",
-      "author", "assignees", "reviewers", "labels", "approvedBy", "userPermissions", "headPipeline");
+      "author", "sourceProject", "assignees", "reviewers", "labels", "approvedBy", "userPermissions", "headPipeline");
 
   private static final Set<String> MINIMAL_PERM = Set.of("canMerge");
 
@@ -175,6 +176,7 @@ public final class MergeRequestCapabilities {
   private static String lineFor(String field, Caps caps) {
     return switch (field) {
       case "author" -> " { username name }";
+      case "sourceProject" -> " { fullPath }";
       case "assignees", "reviewers", "approvedBy" -> " { nodes { username name } }";
       case "labels" -> " { nodes { title color } }";
       case "userPermissions" -> permissionsSubSelection(caps);
@@ -196,7 +198,7 @@ public final class MergeRequestCapabilities {
   /** 供自测与诊断：报告当前能力来源。 */
   public static String describe(Caps caps) {
     return caps.introspected()
-        ? "introspection（MergeRequest " + caps.mergeRequest().size() + " 字段）"
-        : "最小回退集（introspection 不可用）";
+        ? GitLabPlusBundle.message("capabilities.introspection", caps.mergeRequest().size())
+        : GitLabPlusBundle.message("capabilities.fallback");
   }
 }

@@ -15,10 +15,14 @@ import java.awt.Component;
  */
 public final class StatusRenderer extends DefaultTableCellRenderer {
 
-  private static final Color COLOR_FAILURE = Color.RED.darker();
-  private static final Color COLOR_SUCCESS = new Color(0, 128, 0);
-  private static final Color COLOR_RUNNING = new Color(0, 100, 180);
-  private static final Color COLOR_MANUAL = new Color(160, 110, 0);
+  /** 状态颜色（测试需要断言分类，故公开）。 */
+  public static final Color COLOR_FAILURE = Color.RED.darker();
+  /** 状态颜色（测试需要断言分类，故公开）。 */
+  public static final Color COLOR_SUCCESS = new Color(0, 128, 0);
+  /** 状态颜色（测试需要断言分类，故公开）。 */
+  public static final Color COLOR_RUNNING = new Color(0, 100, 180);
+  /** 状态颜色（测试需要断言分类，故公开）。 */
+  public static final Color COLOR_MANUAL = new Color(160, 110, 0);
 
   @Override
   public Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
@@ -30,24 +34,46 @@ public final class StatusRenderer extends DefaultTableCellRenderer {
     return component;
   }
 
+  /**
+   * 各类状态的识别关键字（小写比较）。
+   *
+   * <p>表格里放的可能是 GitLab 原始状态码（running / failed），也可能是本插件
+   * {@code PipelineState.displayName} 给出的显示名；显示名随界面语言变化，
+   * 所以中英两套都要认，否则切到英文后着色会失效。</p>
+   */
+  private static final String[] KEY_FAILURE = {"failed", "canceled", "cancelled", "失败", "已取消"};
+  private static final String[] KEY_SUCCESS = {"success", "skipped", "成功", "已跳过"};
+  private static final String[] KEY_RUNNING = {"running", "pending", "created", "preparing",
+    "waiting_for_resource", "执行中", "排队", "已创建", "准备中", "等待资源"};
+  private static final String[] KEY_MANUAL = {"manual", "blocked", "手动", "人工"};
+
   /** 单个状态的展示颜色（纯函数，便于单测）。 */
   public static Color colorOf(String text) {
     if (text == null) {
       return UIUtil.getLabelForeground();
     }
-    if (text.contains("失败") || "failed".equalsIgnoreCase(text) || "canceled".equalsIgnoreCase(text)) {
+    String lower = text.trim().toLowerCase(java.util.Locale.ROOT);
+    if (containsAny(lower, KEY_FAILURE)) {
       return COLOR_FAILURE;
     }
-    if (text.contains("成功") || "success".equalsIgnoreCase(text)) {
+    if (containsAny(lower, KEY_SUCCESS)) {
       return COLOR_SUCCESS;
     }
-    if (text.contains("执行中") || text.contains("排队") || "running".equalsIgnoreCase(text)
-        || "pending".equalsIgnoreCase(text)) {
+    if (containsAny(lower, KEY_RUNNING)) {
       return COLOR_RUNNING;
     }
-    if (text.contains("手动") || text.contains("人工") || "manual".equalsIgnoreCase(text)) {
+    if (containsAny(lower, KEY_MANUAL)) {
       return COLOR_MANUAL;
     }
     return UIUtil.getLabelForeground();
+  }
+
+  private static boolean containsAny(String lower, String[] needles) {
+    for (String needle : needles) {
+      if (lower.contains(needle)) {
+        return true;
+      }
+    }
+    return false;
   }
 }

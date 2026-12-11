@@ -83,6 +83,11 @@ public final class GitLabService {
     return requests.loadFullDetails(projectPath, iid);
   }
 
+  /** 强制服务端重算可合并性（推送后使用；失败返回 null，不抛）。 */
+  public MergeRequestApi.MergeState recheckMergeability(String projectPath, String iid) {
+    return requests.recheckMergeability(projectPath, iid);
+  }
+
   /** 项目成员（审阅人选项）。 */
   public List<ProjectMember> listProjectMembers(String projectPath) {
     return requests.listProjectMembers(projectPath);

@@ -180,13 +180,13 @@ public final class JobLogDialog extends DialogWrapper {
     refreshButton.addActionListener(e -> load());
     toEndButton.addActionListener(e -> scrollToEnd());
     resetFontButton.addActionListener(e -> applyFontSize(FontZoom.DEFAULT_SIZE));
-    resetFontButton.setToolTipText("恢复默认字号（也可 Ctrl + 滚轮缩放）");
-    autoRefreshCheck.setToolTipText("job 处于运行中时每隔 5 秒拉一次日志（结束后自动停）");
+    resetFontButton.setToolTipText(GitLabPlusBundle.message("jobLog.resetFontHint"));
+    autoRefreshCheck.setToolTipText(GitLabPlusBundle.message("jobLog.autoRefreshHint"));
     autoRefreshCheck.addActionListener(e -> updateAutoRefresh());
     copyButton.addActionListener(e -> {
       StringSelection selection = new StringSelection(pane.getText());
       Toolkit.getDefaultToolkit().getSystemClipboard().setContents(selection, selection);
-      status.setText("已复制 " + JobLog.lineCount(pane.getText()) + " 行");
+      status.setText(GitLabPlusBundle.message("jobLog.copiedLines", JobLog.lineCount(pane.getText())));
     });
     resetFontButton.setEnabled(false);
     return panel;
@@ -195,7 +195,7 @@ public final class JobLogDialog extends DialogWrapper {
   /** 拉取 trace 并渲染（后台线程取，EDT 着色）。 */
   private void load() {
     refreshButton.setEnabled(false);
-    status.setText("加载日志…");
+    status.setText(GitLabPlusBundle.message("status.loading", GitLabPlusBundle.message("noun.log")));
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
         String trace = service.jobTrace(projectPath, job.id());
@@ -204,18 +204,18 @@ public final class JobLogDialog extends DialogWrapper {
         String shown = JobLog.tail(cleaned, JobLog.DEFAULT_MAX_LINES);
         UIUtil.invokeLaterIfNeeded(() -> {
           boolean empty = shown == null || shown.isBlank();
-          render(empty ? "（该 job 还没有日志输出）" : shown);
+          render(empty ? GitLabPlusBundle.message("jobLog.empty") : shown);
           scrollToEnd();
           refreshButton.setEnabled(true);
-          status.setText("状态 " + job.status() + " · 共 " + JobLog.lineCount(cleaned)
-                             + " 行 · 耗时 " + job.durationLabel());
+          status.setText(GitLabPlusBundle.message("jobLog.statusLine", job.status(),
+                                                 JobLog.lineCount(cleaned), job.durationLabel()));
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           refreshButton.setEnabled(true);
-          render("加载日志失败：\n" + t.getMessage());
-          status.setText("加载失败");
+          render(GitLabPlusBundle.message("jobLog.loadFailed", t.getMessage()));
+          status.setText(GitLabPlusBundle.message("jobLog.loadFailedShort"));
         });
       }
     });
@@ -260,7 +260,7 @@ public final class JobLogDialog extends DialogWrapper {
       else {
         autoRefreshCheck.setSelected(false);
         updateAutoRefresh();
-        status.setText("job 已结束，自动刷新停止");
+        status.setText(GitLabPlusBundle.message("jobLog.autoRefreshStopped"));
       }
     });
     autoRefreshTimer.setRepeats(true);
@@ -325,7 +325,7 @@ public final class JobLogDialog extends DialogWrapper {
       flush(document, buffer, current);
     }
     catch (BadLocationException e) {
-      UIUtil.invokeLaterIfNeeded(() -> status.setText("日志渲染失败"));
+      UIUtil.invokeLaterIfNeeded(() -> status.setText(GitLabPlusBundle.message("jobLog.renderFailed")));
     }
   }
 

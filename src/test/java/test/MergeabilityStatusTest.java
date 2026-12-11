@@ -32,6 +32,51 @@ class MergeabilityStatusTest extends SuiteTestSupport {
   }
 
   @Test
+  void changedByConflictFix() {
+    TestAssert.isTrue("CHECKING 会变", MergeabilityStatus.mayChangeAfterConflictFix("CHECKING"));
+    TestAssert.isTrue("UNCHECKED 会变", MergeabilityStatus.mayChangeAfterConflictFix("UNCHECKED"));
+    TestAssert.isTrue("旧的 CONFLICT 会变", MergeabilityStatus.mayChangeAfterConflictFix("CONFLICT"));
+    TestAssert.isTrue("小写+空白", MergeabilityStatus.mayChangeAfterConflictFix(" conflict "));
+    TestAssert.isTrue("空值（老服务端）会变", MergeabilityStatus.mayChangeAfterConflictFix(""));
+    TestAssert.isTrue("null 会变", MergeabilityStatus.mayChangeAfterConflictFix(null));
+
+    TestAssert.eq("MERGEABLE 不用再刷", false, MergeabilityStatus.mayChangeAfterConflictFix("MERGEABLE"));
+    TestAssert.eq("CI_MUST_PASS 与冲突无关", false, MergeabilityStatus.mayChangeAfterConflictFix("CI_MUST_PASS"));
+    TestAssert.eq("CI_STILL_RUNNING 与冲突无关", false, MergeabilityStatus.mayChangeAfterConflictFix("CI_STILL_RUNNING"));
+    TestAssert.eq("DRAFT_STATUS 与冲突无关", false, MergeabilityStatus.mayChangeAfterConflictFix("DRAFT_STATUS"));
+    TestAssert.eq("NOT_OPEN 与冲突无关", false, MergeabilityStatus.mayChangeAfterConflictFix("NOT_OPEN"));
+    TestAssert.eq("NEED_REBASE 不会被 merge commit 消除", false,
+                  MergeabilityStatus.mayChangeAfterConflictFix("NEED_REBASE"));
+  }
+
+  /**
+   * 2026-12-11 实测的 broken_status 场景：merge_status 仍是 cannot_be_merged、
+   * 冲突检查却说没冲突（GitLab 17 起）。日志原始值：
+   * {@code iid=109 mergeable=false conflicts=true detailed=BROKEN_STATUS}，
+   * 一分钟后变成 {@code mergeable=true conflicts=false detailed=MERGEABLE}。
+   */
+  @Test
+  void brokenStatusIsUnsettled() {
+    TestAssert.isTrue("BROKEN_STATUS 结论不可信", MergeabilityStatus.isUnsettled("BROKEN_STATUS"));
+    TestAssert.isTrue("REST 小写 broken_status 同样处理",
+                     MergeabilityStatus.isUnsettled("broken_status"));
+    TestAssert.isTrue("PREPARING 不可信", MergeabilityStatus.isUnsettled("PREPARING"));
+    TestAssert.isTrue("APPROVALS_SYNCING 不可信", MergeabilityStatus.isUnsettled("APPROVALS_SYNCING"));
+    TestAssert.isTrue("CHECKING 仍算不可信", MergeabilityStatus.isUnsettled("CHECKING"));
+
+    TestAssert.eq("MERGEABLE 是稳定结论", false, MergeabilityStatus.isUnsettled("MERGEABLE"));
+    TestAssert.eq("CI_MUST_PASS 是稳定结论", false, MergeabilityStatus.isUnsettled("CI_MUST_PASS"));
+    TestAssert.eq("CONFLICT 不算「未定」（需 push 才变）", false,
+                  MergeabilityStatus.isUnsettled("CONFLICT"));
+    TestAssert.eq("null 不算未定", false, MergeabilityStatus.isUnsettled(null));
+
+    TestAssert.isTrue("broken_status 值得重刷",
+                      MergeabilityStatus.mayChangeAfterConflictFix("BROKEN_STATUS"));
+    TestAssert.isTrue("枚举表包含 BROKEN_STATUS",
+                      MergeabilityStatus.knownValues().contains("BROKEN_STATUS"));
+  }
+
+  @Test
   void keysAndDisplay() {
     TestAssert.eq("i18n key", "mergeability.status.checking", MergeabilityStatus.resourceKey("CHECKING"));
     TestAssert.eq("i18n key 去空白", "mergeability.status.need_rebase", MergeabilityStatus.resourceKey(" Need_Rebase "));
@@ -45,11 +90,12 @@ class MergeabilityStatusTest extends SuiteTestSupport {
 
   @Test
   void knownValuesAreImmutable() {
-    TestAssert.eq("取值个数", 22, MergeabilityStatus.knownValues().size());
+    TestAssert.eq("取值个数", 23, MergeabilityStatus.knownValues().size());
     TestAssert.isTrue("含 CHECKING", MergeabilityStatus.knownValues().contains("CHECKING"));
     TestAssert.isTrue("含 UNCHECKED", MergeabilityStatus.knownValues().contains("UNCHECKED"));
     TestAssert.isTrue("含 MERGEABLE", MergeabilityStatus.knownValues().contains("MERGEABLE"));
     TestAssert.isTrue("含 CONFLICT", MergeabilityStatus.knownValues().contains("CONFLICT"));
+    TestAssert.isTrue("含 BROKEN_STATUS", MergeabilityStatus.knownValues().contains("BROKEN_STATUS"));
     TestAssert.eq("全大写", true, MergeabilityStatus.knownValues().stream()
       .noneMatch(v -> !v.equals(v.toUpperCase(Locale.ROOT))));
 

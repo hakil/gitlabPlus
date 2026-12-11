@@ -1,4 +1,5 @@
 package com.hakil.gitlabplus.model;
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 
 /**
  * 流水线在「一个 MR 的生命周期」里扮演的角色。
@@ -12,28 +13,26 @@ public final class PipelineRole {
 
   /** 角色类型（含中文描述）。 */
   public enum Kind {
-    MERGE_RESULT("合并结果", "合并"),
-    TARGET_BRANCH("目标分支", "目标分支"),
-    SOURCE_MR("MR 校验", "MR 校验"),
-    SOURCE_PUSH("源分支", "推送"),
-    SCHEDULE("定时", "定时"),
-    OTHER("其他", "其他");
+    MERGE_RESULT("合并结果"),
+    TARGET_BRANCH("目标分支"),
+    SOURCE_MR("MR 校验"),
+    SOURCE_PUSH("源分支"),
+    SCHEDULE("定时"),
+    OTHER("其他");
 
     private final String description;
-    private final String shortLabel;
 
-    Kind(String description, String shortLabel) {
+    Kind(String description) {
       this.description = description;
-      this.shortLabel = shortLabel;
     }
 
     public String getDescription() {
       return description;
     }
 
-    /** 「来源」列用的短标签。 */
+    /** 「来源」列用的短标签（随界面语言）。 */
     public String getShortLabel() {
-      return shortLabel;
+      return GitLabPlusBundle.message("pipelineRole." + name() + ".short");
     }
   }
 

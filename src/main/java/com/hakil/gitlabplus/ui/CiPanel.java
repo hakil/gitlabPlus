@@ -101,7 +101,13 @@ public final class CiPanel {
     pipelineTable.getTableHeader().setReorderingAllowed(false);
     pipelineTable.setDefaultRenderer(Object.class, new StatusRenderer());
     int[] pipelineWidths = {60, 110, 260, 110, 90, 130};
-    String[] pipelineHeaders = {"#", "状态", "触发", "来源", "SHA", "创建时间"};
+    String[] pipelineHeaders = {
+        GitLabPlusBundle.message("ci.column.number"),
+        GitLabPlusBundle.message("ci.column.status"),
+        GitLabPlusBundle.message("ci.column.trigger"),
+        GitLabPlusBundle.message("ci.column.origin"),
+        GitLabPlusBundle.message("ci.column.sha"),
+        GitLabPlusBundle.message("ci.column.created")};
     for (int i = 0; i < pipelineWidths.length; i++) {
       pipelineTable.getColumnModel().getColumn(i).setPreferredWidth(pipelineWidths[i]);
       pipelineTable.getColumnModel().getColumn(i).setHeaderValue(pipelineHeaders[i]);
@@ -128,7 +134,11 @@ public final class CiPanel {
     jobTable.getTableHeader().setReorderingAllowed(false);
     jobTable.setDefaultRenderer(Object.class, new StatusRenderer());
     int[] jobWidths = {240, 110, 90, 80};
-    String[] jobHeaders = {"Job", "Stage", "状态", "耗时"};
+    String[] jobHeaders = {
+        GitLabPlusBundle.message("ci.column.job"),
+        GitLabPlusBundle.message("ci.column.stage"),
+        GitLabPlusBundle.message("ci.column.status"),
+        GitLabPlusBundle.message("ci.column.duration")};
     for (int i = 0; i < jobWidths.length; i++) {
       jobTable.getColumnModel().getColumn(i).setPreferredWidth(jobWidths[i]);
       jobTable.getColumnModel().getColumn(i).setHeaderValue(jobHeaders[i]);
@@ -223,14 +233,15 @@ public final class CiPanel {
           finally {
             filling = false;
           }
-          setBusy(false, pipelines.isEmpty() ? "该 MR 没有关联的流水线" : "共 " + pipelines.size() + " 条流水线");
+          setBusy(false, pipelines.isEmpty()
+              ? GitLabPlusBundle.message("ci.noPipelines") : GitLabPlusBundle.message("ci.pipelineCount", pipelines.size()));
           onPipelineSelected();
         });
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadPipelinesFailed"));
-          showError("加载流水线失败", t);
+          showError(GitLabPlusBundle.message("status.loadPipelinesFailed"), t);
         });
       }
     });
@@ -261,8 +272,7 @@ public final class CiPanel {
         UIUtil.invokeLaterIfNeeded(() -> {
           jobModel.setRows(jobs);
           long manualCount = jobs.stream().filter(PipelineJob::isManual).count();
-          setBusy(false, jobs.size() + " 个 job"
-              + (manualCount > 0 ? "，其中 " + manualCount + " 个等待手动运行" : ""));
+          setBusy(false, GitLabPlusBundle.message("ci.jobCount", jobs.size(), manualCount));
           renderSelected(selectedPipeline());
           updateButtons();
         });
@@ -270,7 +280,7 @@ public final class CiPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadJobsFailed"));
-          showError("加载 job 失败", t);
+          showError(GitLabPlusBundle.message("status.loadJobsFailed"), t);
         });
       }
     });
@@ -288,7 +298,7 @@ public final class CiPanel {
         && effective.id().equals(watch.watchedPipelineId(path, iid));
     String text = "#" + effective.id() + "  " + effective.displayStatus()
         + (effective.sourceLabel().isEmpty() ? "" : "  · " + effective.sourceLabel())
-        + (watchingThis ? "  · 关注中（剩余 " + watch.remainingMinutes(path, iid) + " 分钟）" : "");
+        + (watchingThis ? GitLabPlusBundle.message("ci.watchingSuffix", watch.remainingMinutes(path, iid)) : "");
     selectedLabel.setText(text);
     selectedLabel.setForeground(colorFor(effective.status()));
   }
@@ -307,8 +317,7 @@ public final class CiPanel {
     }
     renderSelected(selectedPipeline());
     if (finished) {
-      statusLabel.setText("流水线已结束：" + PipelineState.displayName(info.status())
-                              + "（失败 " + countFailed() + "）");
+      statusLabel.setText(GitLabPlusBundle.message("ci.finished", PipelineState.displayName(info.status()), countFailed()));
       PipelineInfo selected = selectedPipeline();
       if (selected != null && selected.id().equals(info.id())) {
         loadJobs(selected);
@@ -337,7 +346,7 @@ public final class CiPanel {
       return;
     }
     boolean play = job.canPlay();
-    String action = play ? "触发" : "重跑";
+    String action = GitLabPlusBundle.message(play ? "ci.action.play" : "ci.action.retry");
     setBusy(true, action + " job " + job.name() + "…");
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
@@ -357,8 +366,8 @@ public final class CiPanel {
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, action + " job 失败");
-          showError(action + " job 失败", t);
+          setBusy(false, GitLabPlusBundle.message("ci.jobActionFailed", action));
+          showError(GitLabPlusBundle.message("ci.jobActionFailed", action), t);
         });
       }
     });
@@ -371,8 +380,8 @@ public final class CiPanel {
     if (job == null || service == null || path == null) {
       return;
     }
-    if (Messages.showYesNoDialog(project, "确定取消 job「" + job.name() + "」？",
-                                 "GitLab+ 取消 job", Messages.getQuestionIcon()) != Messages.YES) {
+    if (Messages.showYesNoDialog(project, GitLabPlusBundle.message("ci.confirmCancelJob", job.name()),
+            GitLabPlusBundle.message("ci.cancelJobTitle"), Messages.getQuestionIcon()) != Messages.YES) {
       return;
     }
     setBusy(true, GitLabPlusBundle.message("status.cancelRequested", job.name()));
@@ -390,7 +399,7 @@ public final class CiPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.cancelFailed"));
-          showError("取消 job 失败", t);
+          showError(GitLabPlusBundle.message("status.cancelFailed"), t);
         });
       }
     });
@@ -401,18 +410,18 @@ public final class CiPanel {
     PipelineInfo info = selectedPipeline();
     boolean hasPipeline = info != null && !busy;
 
-    JMenuItem retryPipeline = new JMenuItem("重跑整条流水线");
+    JMenuItem retryPipeline = new JMenuItem(GitLabPlusBundle.message("ci.menu.retryPipeline"));
     retryPipeline.setEnabled(hasPipeline);
     retryPipeline.addActionListener(e -> runPipelineAction(info, true));
     menu.add(retryPipeline);
 
-    JMenuItem cancelPipeline = new JMenuItem("取消整条流水线");
+    JMenuItem cancelPipeline = new JMenuItem(GitLabPlusBundle.message("ci.menu.cancelPipeline"));
     cancelPipeline.setEnabled(hasPipeline);
     cancelPipeline.addActionListener(e -> runPipelineAction(info, false));
     menu.add(cancelPipeline);
 
     menu.addSeparator();
-    JMenuItem openPipeline = new JMenuItem("打开流水线网页");
+    JMenuItem openPipeline = new JMenuItem(GitLabPlusBundle.message("ci.menu.openPipeline"));
     openPipeline.setEnabled(info != null && info.webUrl() != null && !info.webUrl().isBlank());
     openPipeline.addActionListener(e -> {
       if (info != null) {
@@ -421,7 +430,7 @@ public final class CiPanel {
     });
     menu.add(openPipeline);
 
-    JMenuItem refresh = new JMenuItem("刷新流水线与 Job");
+    JMenuItem refresh = new JMenuItem(GitLabPlusBundle.message("ci.menu.refresh"));
     refresh.setEnabled(!busy && iid != null);
     refresh.addActionListener(e -> load(iid));
     menu.add(refresh);
@@ -435,13 +444,13 @@ public final class CiPanel {
     if (info == null || service == null || path == null) {
       return;
     }
-    String label = retry ? "重跑" : "取消";
-    if (!retry && Messages.showYesNoDialog(project, "确定取消整条流水线 #" + info.id() + "？",
-                                           "GitLab+ 取消流水线",
+    String label = GitLabPlusBundle.message(retry ? "ci.action.retry" : "ci.action.cancel");
+    if (!retry && Messages.showYesNoDialog(project, GitLabPlusBundle.message("ci.confirmCancelPipeline", info.id()),
+            GitLabPlusBundle.message("ci.cancelPipelineTitle"),
                                            Messages.getQuestionIcon()) != Messages.YES) {
       return;
     }
-    setBusy(true, label + "流水线 #" + info.id() + "…");
+    setBusy(true, GitLabPlusBundle.message("ci.pipelineActionBusy", label, info.id()));
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
         if (retry) {
@@ -457,8 +466,8 @@ public final class CiPanel {
       }
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
-          setBusy(false, label + "流水线失败");
-          showError(label + "流水线失败", t);
+          setBusy(false, GitLabPlusBundle.message("ci.pipelineActionFailed", label));
+          showError(GitLabPlusBundle.message("ci.pipelineActionFailed", label), t);
         });
       }
     });
@@ -470,28 +479,27 @@ public final class CiPanel {
     String currentIid = iid;
     PipelineInfo info = selectedPipeline();
     if (service == null || path == null || currentIid == null || info == null) {
-      Messages.showInfoMessage(project, "请先在列表里选择一条流水线。", "GitLab+ 关注流水线");
+      Messages.showInfoMessage(project, GitLabPlusBundle.message("ci.selectPipelineFirst"), GitLabPlusBundle.message("ci.watchTitle"));
       return;
     }
     PipelineWatchService watch = PipelineWatchService.getInstance();
     if (watch.isWatching(path, currentIid)) {
       watch.cancel(path, currentIid);
-      statusLabel.setText("已取消关注");
+      statusLabel.setText(GitLabPlusBundle.message("ci.unwatched"));
     }
     else {
       if (PipelineState.shouldStopWatching(info.status())) {
         boolean proceed = Messages.showYesNoDialog(project,
-                                                   "该流水线已是「" + info.displayStatus()
-                                                       + "」，通常无需关注。仍要关注以便感知后续重跑吗？",
-                                                   "GitLab+ 关注流水线",
+                                                   GitLabPlusBundle.message("ci.alreadyFinished", info.displayStatus()),
+            GitLabPlusBundle.message("ci.watchTitle"),
                                                    Messages.getQuestionIcon()) == Messages.YES;
         if (!proceed) {
           return;
         }
       }
       watch.start(project, path, currentIid, info.id(), service.client());
-      statusLabel.setText("已开始关注 #" + info.id() + "（剩余 "
-                              + watch.remainingMinutes(path, currentIid) + " 分钟，超时自动停止）");
+      statusLabel.setText(GitLabPlusBundle.message("ci.watchingStarted", info.id(),
+        watch.remainingMinutes(path, currentIid)));
     }
     updateButtons();
     renderSelected(selectedPipeline());
@@ -551,8 +559,7 @@ public final class CiPanel {
     playButton.setEnabled(canPlay || canRetry);
     playButton.setText(canPlay ? GitLabPlusBundle.message("ci.playJob")
                                : GitLabPlusBundle.message("ci.retryJob"));
-    playButton.setToolTipText(canPlay ? "手动运行该 job（网页上的运行按钮）"
-                                      : "重跑选中的 job（失败/取消/成功均可）");
+    playButton.setToolTipText(GitLabPlusBundle.message(canPlay ? "ci.playTooltip" : "ci.retryTooltip"));
     cancelJobButton.setEnabled(enabled && job != null && job.canCancel());
     logButton.setEnabled(enabled && job != null);
     String path = projectPath();

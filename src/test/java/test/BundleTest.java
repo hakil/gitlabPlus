@@ -24,7 +24,7 @@ class BundleTest extends SuiteTestSupport {
     Properties en = load(BASE + ".properties");
     Properties zh = load(BASE + "_zh_CN.properties");
 
-    TestAssert.eq("英文键数量 > 230", true, en.size() > 230);
+    TestAssert.eq("英文键数量 > 480", true, en.size() > 480);
     TestAssert.eq("中文键数量 == 英文", en.size(), zh.size());
 
     Set<String> onlyEn = new TreeSet<>(en.stringPropertyNames());

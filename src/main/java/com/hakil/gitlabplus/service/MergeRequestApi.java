@@ -11,6 +11,7 @@ import com.hakil.gitlabplus.model.ProjectMember;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,16 +79,15 @@ public final class MergeRequestApi {
    * 这里用 REST 逐层定位：token 是否有效 → 项目是否对该 token 可见。
    */
   public String diagnose(String projectPath) {
-    StringBuilder sb = new StringBuilder("诊断：");
+    StringBuilder sb = new StringBuilder(GitLabPlusBundle.message("diagnose.prefix"));
     String user;
     try {
       JsonObject currentUser = client.restGet("/api/v4/user");
       user = JsonSupport.string(currentUser, "username", "unknown");
-      sb.append("token 有效（当前用户 ").append(user).append("）");
+      sb.append(GitLabPlusBundle.message("diagnose.tokenOk", user));
     }
     catch (GitLabClient.GitLabApiException e) {
-      sb.append("token 校验失败（").append(e.getMessage())
-          .append("）—— 请重新创建 Access Token，scope 需勾选 api");
+      sb.append(GitLabPlusBundle.message("diagnose.tokenInvalid", e.getMessage()));
       return sb.toString();
     }
 
@@ -95,13 +95,42 @@ public final class MergeRequestApi {
     try {
       JsonObject project = client.restGet("/api/v4/projects/" + encoded);
       String fullPath = JsonSupport.string(project, "path_with_namespace", projectPath);
-      sb.append("；REST 可见项目 ").append(fullPath).append(" → 说明 GraphQL 查询与该服务端版本不兼容");
+      sb.append(GitLabPlusBundle.message("diagnose.graphqlIncompatible", fullPath));
     }
     catch (GitLabClient.GitLabApiException e) {
-      sb.append("；REST 访问该项目失败（").append(e.getMessage())
-          .append("）→ 项目路径不对，或当前账号不是该项目的成员");
+      sb.append(GitLabPlusBundle.message("diagnose.projectUnreachable", e.getMessage()));
     }
     return sb.toString();
+  }
+
+  /**
+   * REST 可合并性快照（{@code with_merge_status_recheck=true} 强制重算）。
+   *
+   * <p>为什么要这条腿：GraphQL 的 {@code mergeable} 读的是数据库里的 merge_status，
+   * 后台重算未完成时查多少次都是旧值。REST 这个参数会让服务端先重算再返回，
+   * 所以推送后拿真实状态的办法是先打一下它，再用 GraphQL 读更新后的值。</p>
+   */
+  public record MergeState(boolean mergeable, boolean conflicts, String detailed) {
+  }
+
+  /**
+   * 触发服务端重算并返回结果；失败时返回 null，由调用方按「照常读取」处理。
+   *
+   * <p>该端点在 GitLab 侧是 expensive operation，只应在推送后等少数场景调用，
+   * 不要放进普通加载路径。</p>
+   */
+  public @Nullable MergeState recheckMergeability(String projectPath, String iid) {
+    try {
+      JsonObject node = client.restGet(RestPaths.mergeRequestRecheck(projectPath, iid));
+      String detailed = JsonSupport.string(node, "detailed_merge_status", "");
+      return new MergeState(
+          JsonSupport.bool(node, "mergeable", false),
+          JsonSupport.bool(node, "has_conflicts", false),
+          detailed);
+    }
+    catch (RuntimeException e) {
+      return null;
+    }
   }
 
   public MergeRequestDetails loadFullDetails(String projectPath, String iid) {

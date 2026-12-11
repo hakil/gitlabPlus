@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.service;
 
+import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.api.GitLabClient;
 import com.hakil.gitlabplus.model.PipelineInfo;
 import com.hakil.gitlabplus.model.PipelineState;
@@ -154,7 +155,7 @@ public final class PipelineWatchService implements Disposable {
     if (System.currentTimeMillis() > watch.deadline) {
       cancel(key.projectPath(), key.iid());
       notifyLater(project,
-                  "!" + key.iid() + " 流水线关注已超时（" + timeoutMinutes + " 分钟），已停止。<br>可点「刷新状态」手动查看。",
+                  GitLabPlusBundle.message("watch.timeout", key.iid(), timeoutMinutes),
                   NotificationType.WARNING);
       return;
     }
@@ -198,7 +199,7 @@ public final class PipelineWatchService implements Disposable {
       // 只提示第一次：避免刷屏，但不再静默（此前要等到超时才暴露）
       if (watch.consecutiveErrors == 1) {
         notifyLater(project,
-                    "!" + key.iid() + " 流水线状态轮询失败，将持续重试："
+                    GitLabPlusBundle.message("watch.pollFailed", key.iid())
                         + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()),
                     NotificationType.WARNING);
       }
@@ -215,7 +216,7 @@ public final class PipelineWatchService implements Disposable {
     try {
       NotificationGroupManager.getInstance()
           .getNotificationGroup(NOTIFICATION_GROUP)
-          .createNotification("GitLab+ 流水线", html, type)
+          .createNotification(GitLabPlusBundle.message("watch.notificationTitle"), html, type)
           .notify(project);
     }
     catch (Throwable t) {

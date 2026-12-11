@@ -177,9 +177,9 @@ public final class DiffPanel {
                 path, iid, loaded.diffRefs().headSha(), filePaths);
           }
           rebuildFileList();
-          setBusy(false, loaded.files().size() + " 个文件，+"
-              + loaded.totalAdded() + "/-" + loaded.totalRemoved()
-              + (loaded.diffRefs().complete() ? "" : "（diff_refs 缺失，行内评论不可用）"));
+          setBusy(false, GitLabPlusBundle.message("diff.fileSummary", loaded.files().size(), loaded.totalAdded(),
+              loaded.totalRemoved(),
+              loaded.diffRefs().complete() ? "" : GitLabPlusBundle.message("diff.diffRefsMissingSuffix")));
           if (!fileModel.isEmpty()) {
             fileList.setSelectedIndex(0);
           }
@@ -189,7 +189,7 @@ public final class DiffPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.loadChangesFailed") + "：" + message(t));
-          showError("加载变更失败", t);
+          showError(GitLabPlusBundle.message("status.loadChangesFailed"), t);
         });
       }
     });
@@ -206,7 +206,7 @@ public final class DiffPanel {
       return;
     }
     if (item.file.hunks().isEmpty()) {
-      lineModel.addElement(LineItem.info("（该文件没有文本 diff，可能是二进制或仅重命名）"));
+      lineModel.addElement(LineItem.info(GitLabPlusBundle.message("diff.noTextDiff")));
       updateButtons();
       return;
     }
@@ -233,8 +233,7 @@ public final class DiffPanel {
     }
     if (truncated) {
       lineModel.addElement(LineItem.info(
-          "（该文件 diff 超过 " + MAX_LINES_PER_FILE + " 行，仅显示前 " + MAX_LINES_PER_FILE
-              + " 行；完整内容请在网页查看）"));
+          GitLabPlusBundle.message("diff.truncated", MAX_LINES_PER_FILE, MAX_LINES_PER_FILE)));
     }
     updateButtons();
   }
@@ -248,16 +247,16 @@ public final class DiffPanel {
       return;
     }
     String body = Messages.showMultilineInputDialog(project,
-                                                    "对 " + fileItem.file.displayPath() + " 第 "
-                                                        + displayLine(item.diffLine) + " 行的评论：",
-                                                    "GitLab+ 行内评论",
+                                                    GitLabPlusBundle.message("diff.inlineCommentTitle", fileItem.file.displayPath(),
+                                                        displayLine(item.diffLine)),
+                                                    GitLabPlusBundle.message("dialog.inlineComment"),
                                                     "",
                                                     Messages.getQuestionIcon(),
                                                     null);
     if (body == null || body.isBlank()) {
       return;
     }
-    postInlineComment(fileItem, item, body.trim(), "发表行内评论…", "行内评论已发表（可在「讨论」页查看）");
+    postInlineComment(fileItem, item, body.trim(), GitLabPlusBundle.message("status.postingInlineComment"), GitLabPlusBundle.message("status.inlineCommentPosted"));
   }
 
   /**
@@ -273,8 +272,8 @@ public final class DiffPanel {
       return;
     }
     String replacement = Messages.showMultilineInputDialog(project,
-                                                          "建议替换后的内容（会生成 suggestion 块）：",
-                                                          "GitLab+ 建议修改",
+                                                          GitLabPlusBundle.message("diff.suggestionPrompt"),
+                                                          GitLabPlusBundle.message("dialog.suggestion"),
                                                           item.diffLine.text(),
                                                           Messages.getQuestionIcon(),
                                                           null);
@@ -283,7 +282,7 @@ public final class DiffPanel {
     }
     int[] context = SuggestionBuilder.defaultContext(item.hunk.lines(), item.lineIndexInHunk);
     String body = SuggestionBuilder.build(replacement, context[0], context[1]);
-    postInlineComment(fileItem, item, body, "提交建议修改…", "建议修改已提交（对方可在网页上 Apply suggestion）");
+    postInlineComment(fileItem, item, body, GitLabPlusBundle.message("status.submittingSuggestion"), GitLabPlusBundle.message("status.suggestionSubmitted"));
   }
 
   /** 行内评论 / 建议修改的公共提交路径。 */
@@ -296,7 +295,7 @@ public final class DiffPanel {
       return;
     }
     if (!current.diffRefs().complete()) {
-      Messages.showWarningDialog(project, "该 MR 未返回完整 diff_refs，无法定位行内评论位置。", "GitLab+");
+      Messages.showWarningDialog(project, GitLabPlusBundle.message("diff.diffRefsIncomplete"), "GitLab+");
       return;
     }
     setBusy(true, busyText);
@@ -314,7 +313,7 @@ public final class DiffPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.inlineCommentFailed"));
-          showError("发表行内评论失败", t);
+          showError(GitLabPlusBundle.message("status.inlineCommentFailed"), t);
         });
       }
     });
@@ -376,7 +375,7 @@ public final class DiffPanel {
     com.hakil.gitlabplus.storage.ViewedNotesStore.setViewed(
         path, iid, item.file.displayPath(), current.diffRefs().headSha(), nowViewed);
     fileList.repaint();
-    statusLabel.setText((nowViewed ? "已标记已读：" : "已取消已读：") + item.file.displayPath());
+    statusLabel.setText(GitLabPlusBundle.message(nowViewed ? "diff.markedViewed" : "diff.unmarkedViewed") + item.file.displayPath());
     if (hideViewedCheck.isSelected()) {
       rebuildFileList();
     }
@@ -416,19 +415,19 @@ public final class DiffPanel {
       hint = null;
     }
     else if (!refsOk) {
-      hint = "该 MR 的 diff_refs 不完整，行内评论与建议都不可用（可在网页评论）";
+      hint = GitLabPlusBundle.message("diff.hint.diffRefs");
     }
     else if (lineItem == null) {
-      hint = "请先在右侧选中一行 diff（hunk 标题行不可评论）";
+      hint = GitLabPlusBundle.message("diff.hint.noSelection");
     }
     else if (lineItem.diffLine == null) {
-      hint = "当前选中的是分组标题，请选择具体的 diff 行";
+      hint = GitLabPlusBundle.message("diff.hint.groupHeader");
     }
     else {
       hint = null;
     }
-    commentButton.setToolTipText(hint == null ? "对选中行发起行内评论" : hint);
-    suggestionButton.setToolTipText(hint == null ? "对选中行发起建议修改" : hint);
+    commentButton.setToolTipText(hint == null ? GitLabPlusBundle.message("diff.commentTip") : hint);
+    suggestionButton.setToolTipText(hint == null ? GitLabPlusBundle.message("diff.suggestionTip") : hint);
     if (hint != null && fileItem != null) {
       statusLabel.setText(hint);
     }
@@ -461,7 +460,7 @@ public final class DiffPanel {
       catch (Exception t) {
         UIUtil.invokeLaterIfNeeded(() -> {
           setBusy(false, GitLabPlusBundle.message("status.ideDiffFailed"));
-          statusLabel.setText("打开 IDEA Diff 失败：" + t.getMessage());
+          statusLabel.setText(GitLabPlusBundle.message("diff.ideDiffFailed", t.getMessage()));
         });
       }
     });

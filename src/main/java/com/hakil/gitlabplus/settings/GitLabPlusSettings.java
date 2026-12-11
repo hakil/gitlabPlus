@@ -1,5 +1,6 @@
 package com.hakil.gitlabplus.settings;
 
+import com.hakil.gitlabplus.git.MergeDirection;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
@@ -132,6 +133,15 @@ public final class GitLabPlusSettings implements PersistentStateComponent<GitLab
     state.defaultSquashOnMerge = value;
   }
 
+  /** 本地解决 MR 冲突时的合并方向；缺失或无效配置默认将目标分支合入源分支。 */
+  public MergeDirection getMergeConflictDirection() {
+    return MergeDirection.fromConfig(state.mergeConflictDirection);
+  }
+
+  public void setMergeConflictDirection(MergeDirection direction) {
+    state.mergeConflictDirection = (direction == null ? MergeDirection.TARGET_INTO_SOURCE : direction).name();
+  }
+
   /**
    * 工具窗口「项目」下拉中显示的项目（有序，顺序即下拉顺序）。
    *
@@ -170,6 +180,7 @@ public final class GitLabPlusSettings implements PersistentStateComponent<GitLab
     public String defaultMrState = "opened";
     public boolean defaultRemoveSourceBranch = true;
     public boolean defaultSquashOnMerge = false;
+    public String mergeConflictDirection = MergeDirection.TARGET_INTO_SOURCE.name();
     public java.util.List<String> dropdownProjects = new java.util.ArrayList<>();
   }
 }
