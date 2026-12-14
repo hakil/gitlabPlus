@@ -6,13 +6,13 @@ An IntelliJ IDEA plugin for browsing GitLab merge requests, reading details and 
 
 | Item | Value |
 | --- | --- |
-| Version | 0.5.0 |
+| Source version | 0.5.1 |
 | Plugin ID | `com.hakil.gitlabplus` |
 | Marketplace | `plugins.jetbrains.com/plugin/36206-gitlab-merge-tool` |
 | Target IDE | IntelliJ IDEA 2026.2 or newer (`since-build=262`) |
 | Language and build | Java 25, Gradle + IntelliJ Platform Gradle Plugin 2.x |
 | Required modules | `com.intellij.modules.platform`, `Git4Idea` |
-| Self-test | 36 test classes / 72 cases, runs offline |
+| Self-test | 37 test classes / 77 cases, runs offline |
 
 ## Getting started
 
@@ -53,12 +53,12 @@ Mergeability is computed asynchronously on the GitLab side, so the API can repor
 | Result | How it looks | What the plugin does |
 | --- | --- | --- |
 | In progress | `detailedMergeStatus` is `CHECKING` / `UNCHECKED` / `PREPARING` | Overview shows "calculating..." |
-| Stale | `BROKEN_STATUS` (state says unmergeable while the conflict check finds none) | Asks the server to recalculate and retries with 1s/2s/4s/8s/15s/15s backoff |
+| Needs a recheck | `BROKEN_STATUS` | If conflicts remain or the resolution was just pushed, retry after 1, 2, 4, 8, 15 and 15 seconds |
 | Final | `MERGEABLE` / `CI_MUST_PASS` / `NOT_APPROVED` and friends | Shown as-is, no recalculation |
 
-Opening a merge request that still has conflicts triggers a silent recalculation in the background without touching the status bar; after resolving conflicts locally and pushing, a wait window starts and the status bar shows retry progress. Every retry asks the server to recalculate again, otherwise it would just read the same stale value.
+Opening an MR that still has conflicts triggers a silent background check. After the plugin pushes a resolution, the status bar shows retry progress if GitLab has not yet returned a stable result. A successful push does not guarantee that the MR can be merged.
 
-Refresh details forces one server-side recalculation, for cases stuck on an old conclusion.
+Refresh details asks GitLab to recheck mergeability. The plugin displays the result from the MR details.
 
 ### Review
 
@@ -109,7 +109,8 @@ Refresh details forces one server-side recalculation, for cases stuck on an old 
 - Preconditions: clean working tree, local branch matching the commit on GitLab, and a remote pointing at both the target and the source project
 - Direction: `target into source` (default) or `source into target`, configured in settings
 - Flow: `git fetch` the MR ref and target branch → check out the branch to work on → `git merge --no-commit` → open the IDE's native three-pane merge tool
-- Once no conflicts remain, a commit confirmation appears (push optional); mergeability is recalculated afterwards
+- When all conflicts are resolved, confirm the commit. Push is selected by default for target into source and cleared for source into target. You can change it in the dialog.
+- A successful push refreshes mergeability for the current MR. If you commit locally only or the push fails, the status message stays visible and the plugin does not retry the push. A warning shows the Git error if the push fails.
 - Abort: `git merge --abort` and switch back to the original branch; committed history is never rewritten
 - Never runs `reset`, never force pushes, never stashes; refuses to start on a dirty working tree
 - Fork setups need a remote for the source project; when none is found the plugin reports it instead of guessing
@@ -194,7 +195,7 @@ The token is read from `intellijPlatformPublishingToken`, which may live in the 
 .\gradlew.bat test
 ```
 
-36 test classes / 72 cases, JUnit 5. All assertions within a class run before anything is reported, so every failing entry in that class is visible at once.
+37 test classes / 77 cases, using JUnit 5. Conflict resolution tests use local Git repositories to verify the remote commit and refresh behaviour for local-only commits, rejected pushes and successful pushes.
 
 Coverage: diff parsing and position building, discussion parsing, pipeline state and role, merge direction and the conflict state machine (including real git repositories with conflicts and aborts), branch ordering and push decisions (including non-fast-forward rejection), template rendering, Markdown rendering, ANSI stripping, log truncation and colouring, viewed-index eviction, remote URL parsing, capability trimming, mergeability classification and recheck parameters, status colour classification, bundle key parity and exact Locale matching, and component-level behaviour of the branch picker (filtering, arrow-key selection without changing the text, Enter to complete then submit, non-ASCII input not swallowing the original text).
 
@@ -256,7 +257,7 @@ src/main/resources/
   META-INF/pluginIcon.svg
   messages/GitLabPlusBundle.properties
   messages/GitLabPlusBundle_zh_CN.properties
-src/test/java/test/          36 JUnit 5 test classes
+src/test/java/               37 JUnit 5 test classes
 docs/api-contracts.md        implemented endpoints and parameter rules
 scripts/install.ps1          install script (supports -WaitSeconds)
 ```
@@ -270,7 +271,7 @@ scripts/install.ps1          install script (supports -WaitSeconds)
 | GraphQL returns `project: null` | Wrong project path, token lacks access, or the request is unauthenticated (unauthenticated requests do not return 401) | Verify the full path and the token's permissions |
 | Creating an MR returns 409 | An open merge request already exists for that source branch | The message contains its number; open that request |
 | Merge button is unavailable | The server reports `mergeable=false` (conflicts, failing CI, missing approval, draft, cannot be merged) | Check the mergeable and conflicts fields in the overview |
-| Conflicts fixed but still unmergeable | GitLab needs time to recalculate, or the state is `BROKEN_STATUS` | The plugin recalculates and retries for about 45 seconds; if it stays, confirm the branch state on GitLab |
+| Conflicts resolved locally but the MR is still unmergeable | The resolution was not pushed, or GitLab is still checking merge conditions | Verify that the remote branch contains the resolution commit. After a manual push, click Refresh details. If already pushed, check CI and approvals. |
 | Push rejected (`non-fast-forward`) | The remote has commits missing locally | Pull and resolve conflicts as prompted; the plugin never force pushes |
 | Multi-repository workspace reports no matching repository | No remote points at that GitLab project | Enter the project full path in settings, or add the matching remote |
 | IDE branch indicator does not update after a checkout | After a command-line `HEAD` change the IDE must reread repository state | The plugin triggers a refresh; if it still lags, invoke Refresh manually |
@@ -302,6 +303,7 @@ Report issues and suggestions at `github.com/hakil/GitLabPlus/issues`. Include t
 
 | Version | Content |
 | --- | --- |
+| 0.5.1 | Distinguish local commits from failed and successful pushes after conflict resolution. Refresh mergeability only after a successful push, supply a progress indicator for post-merge fetches and replace the deprecated scheduling API. |
 | 0.5.0 | Resolve conflicts locally (IDE native three-pane merge, commit right after); configurable merge direction; full Chinese/English UI; mergeability recognises `broken_status` and recalculates automatically |
 | 0.4.0 | Switch to the target branch after creating an MR; sync the Git Log repository filter on project switch; distinguish `checking` mergeability with backoff; write detail results back to the list |
 | 0.3.1 | Fix the `[]` residue in the branch field that made the branch look empty |

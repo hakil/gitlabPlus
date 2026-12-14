@@ -2,10 +2,16 @@
 <idea-plugin>
   <id>com.hakil.gitlabplus</id>
   <name>GitLab+ Merge Tool</name>
-  <version>0.5.0</version>
+  <version>0.5.1</version>
   <vendor url="https://github.com/hakil/GitLabPlus" email="hakil@vip.qq.com">caidailian</vendor>
 
   <change-notes><![CDATA[
+    <h3>0.5.1</h3>
+    <ul>
+      <li>修复：本地解决冲突后，仅在推送成功时自动刷新 MR 可合并状态。仅本地提交或推送失败时保留提示，失败时显示 Git 返回的原因。</li>
+      <li>修复：合并后刷新 Git 仓库时，为同步和后台 fetch 提供进度上下文，避免扩展回调因缺少进度指示器而报错。</li>
+      <li>兼容性：本地冲突处理改用非模态调度，移除对已弃用的 TransactionGuard.submitTransaction 的调用。</li>
+    </ul>
     <h3>0.5.0</h3>
     <ul>
       <li>新增：冲突的 merge request 可在本地解决 —— 插件准备分支状态后打开 IDEA 原生三栏合并工具，解决完直接提交（可勾选推送），中止则撤销本次 merge 并切回原分支</li>
