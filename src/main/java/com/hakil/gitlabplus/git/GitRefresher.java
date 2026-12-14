@@ -2,6 +2,8 @@ package com.hakil.gitlabplus.git;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -13,6 +15,7 @@ import git4idea.repo.GitRepositoryManager;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 合并后的本地 Git 刷新。
@@ -71,7 +74,8 @@ public final class GitRefresher {
       List<GitRepository> background = List.copyOf(others);
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
         try {
-          GitFetchResult fetched = GitFetchSupport.fetchSupport(project).fetchAllRemotes(background);
+          GitFetchResult fetched = withProgressContext(() ->
+              GitFetchSupport.fetchSupport(project).fetchAllRemotes(background));
           LOG.info("background git fetch: " + background.size() + " repositories, successful="
                        + fetched.isSuccessful());
         }
@@ -86,7 +90,8 @@ public final class GitRefresher {
 
   private static Result fetchSync(Project project, List<GitRepository> repositories, String name) {
     try {
-      GitFetchResult result = GitFetchSupport.fetchSupport(project).fetchDefaultRemote(repositories);
+      GitFetchResult result = withProgressContext(() ->
+          GitFetchSupport.fetchSupport(project).fetchDefaultRemote(repositories));
       if (result.isSuccessful()) {
         return new Result(true, repositories.size(), GitLabPlusBundle.message("fetch.done", name));
       }
@@ -96,6 +101,22 @@ public final class GitRefresher {
       LOG.warn("git fetch failed after merge", t);
       return new Result(false, repositories.size(), GitLabPlusBundle.message("fetch.error", t.getMessage()));
     }
+  }
+
+  /**
+   * 在带 ProgressIndicator 的线程上下文里执行 fetch。
+   *
+   * <p>平台 fetch 成功后会把 {@code GitFetchHandler} 的全部扩展点实现回调一遍，例如 GitHub 插件的
+   * 保护分支规则加载，其中用到 {@code runBlockingCancellable}，要求当前线程上下文存在 Job 或
+   * ProgressIndicator；裸后台线程两者都没有，会抛
+   * “There is no ProgressIndicator or Job in this thread”，fetch 本身也就此中断。</p>
+   *
+   * <p>这里挂一个不显示 UI 的 indicator：既满足该前提，也不会在后台刷新时弹出进度窗口。</p>
+   */
+  private static GitFetchResult withProgressContext(Supplier<GitFetchResult> action) {
+    GitFetchResult[] holder = new GitFetchResult[1];
+    ProgressManager.getInstance().runProcess(() -> holder[0] = action.get(), new EmptyProgressIndicator());
+    return holder[0];
   }
 
   private static String repositoryName(GitRepository repository) {
