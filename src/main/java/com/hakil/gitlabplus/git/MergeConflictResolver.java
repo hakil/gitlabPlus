@@ -1,6 +1,7 @@
 package com.hakil.gitlabplus.git;
 
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -40,7 +41,15 @@ public final class MergeConflictResolver {
     }
   }
 
-  public record FinishResult(boolean committed, boolean pushed, String detail) {
+  /** 未执行 push 时退出码为空；提交成功不代表推送成功。 */
+  public record FinishResult(boolean committed, @Nullable Integer pushExitCode, String detail) {
+    public boolean pushed() {
+      return Integer.valueOf(0).equals(pushExitCode);
+    }
+
+    public boolean pushFailed() {
+      return pushExitCode != null && !pushed();
+    }
   }
 
   /**
@@ -200,39 +209,46 @@ public final class MergeConflictResolver {
   /** 完成冲突解决并提交；推送失败时保留本地提交，不强推。 */
   public static FinishResult finish(Session session, boolean push) {
     if (session == null || !hasMergeHead(session.workDir())) {
-      return new FinishResult(false, false, GitLabPlusBundle.message("conflict.err.finishNoMerge"));
+      return new FinishResult(false, null, GitLabPlusBundle.message("conflict.err.finishNoMerge"));
     }
     List<File> unresolved = conflictedFiles(session.workDir());
     if (!unresolved.isEmpty()) {
-      return new FinishResult(false, false, GitLabPlusBundle.message("conflict.err.stillConflicted", unresolved.size()));
+      return new FinishResult(false, null, GitLabPlusBundle.message("conflict.err.stillConflicted", unresolved.size()));
     }
     PathListing tracked = changedPathsOrNull(session.workDir(), "diff", "--name-only", "-z", "HEAD");
     PathListing untracked = changedPathsOrNull(session.workDir(),
         "ls-files", "--others", "--exclude-standard", "-z");
     if (tracked == null || untracked == null) {
-      return new FinishResult(false, false, GitLabPlusBundle.message("conflict.err.finishVerifyFailed"));
+      return new FinishResult(false, null, GitLabPlusBundle.message("conflict.err.finishVerifyFailed"));
     }
     if (hasExtraPaths(session, tracked, untracked)) {
-      return new FinishResult(false, false, GitLabPlusBundle.message("conflict.err.finishExtraChanges"));
+      return new FinishResult(false, null, GitLabPlusBundle.message("conflict.err.finishExtraChanges"));
     }
     GitProcess.Result commit = GitProcess.run(session.workDir(), 120, "commit", "--no-edit");
     if (!commit.ok()) {
-      return new FinishResult(false, false,
+      return new FinishResult(false, null,
           GitLabPlusBundle.message("conflict.err.commitFailed", commit.combined()));
     }
     if (!push) {
       cleanupRefs(session.workDir(), session.mergeHeadRef(), session.targetHeadRef());
-      return new FinishResult(true, false,
+      return new FinishResult(true, null,
           GitLabPlusBundle.message("conflict.err.committedLocal", session.operationBranch()));
     }
     GitProcess.Result pushResult = GitProcess.run(session.workDir(), GitProcess.NETWORK_TIMEOUT_SECONDS,
         "push", "-u", session.pushRemote(), session.pushBranch());
     cleanupRefs(session.workDir(), session.mergeHeadRef(), session.targetHeadRef());
     if (!pushResult.ok()) {
-      return new FinishResult(true, false,
-          GitLabPlusBundle.message("conflict.err.pushFailed", session.operationBranch(), pushResult.combined()));
+      String reason = pushResult.timedOut()
+          ? GitLabPlusBundle.message("push.timeout", GitProcess.NETWORK_TIMEOUT_SECONDS)
+          : pushResult.combined().replaceAll("(?i)(https?://)[^/\\s]+@", "$1***@");
+      if (reason.isBlank()) {
+        reason = GitLabPlusBundle.message("push.unknownReason");
+      }
+      return new FinishResult(true, pushResult.exitCode(),
+          GitLabPlusBundle.message("conflict.err.pushFailed", session.operationBranch(), reason));
     }
-    return new FinishResult(true, true, GitLabPlusBundle.message("conflict.err.committedPushed", session.pushBranch()));
+    return new FinishResult(true, pushResult.exitCode(),
+        GitLabPlusBundle.message("conflict.err.committedPushed", session.pushBranch()));
   }
 
   /** 仓库中当前未解决的冲突文件。 */

@@ -7,7 +7,9 @@ import com.hakil.gitlabplus.git.MergeDirection;
 import com.hakil.gitlabplus.git.PostMergeActions;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
 import com.hakil.gitlabplus.settings.GitLabPlusSettings;
-import com.intellij.openapi.application.TransactionGuard;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -32,24 +34,23 @@ import java.util.function.Consumer;
  */
 public final class MergeConflictFlow {
 
+  private static final Logger LOG = Logger.getInstance(MergeConflictFlow.class);
+
   private MergeConflictFlow() {
   }
 
   /**
    * 启动本地 merge 并打开 IDEA 原生冲突解决界面。
    *
-   * @param onChanged   准备完成后的数据变化回调（只表示工作区变了，未提交）
-   * @param onCommitted 提交完成后的回调，参数为「是否已推送到 GitLab」；
-   *                    自动提交与详情页手动提交共用这一条路径，
-   *                    两类都必须走「冲突解决后」的长等待重算，否则可合并性不会刷新
+   * @param status 本地操作的进度或未推送的原因；仅修改工作区时不刷新远端 MR
+   * @param onPushed 仅在推送成功后通知详情页重新查询 GitLab
    */
   public static void start(Project project,
                            MergeRequestDetails details,
                            File workDir,
                            String targetProject,
                            Consumer<String> status,
-                           Consumer<Boolean> onChanged,
-                           Consumer<Boolean> onCommitted) {
+                           Runnable onPushed) {
     if (workDir == null) {
       Messages.showWarningDialog(project,
           GitLabPlusBundle.message("conflict.noRepository"), GitLabPlusBundle.message("conflict.title"));
@@ -82,20 +83,24 @@ public final class MergeConflictFlow {
         }
         sessions.start(result.session());
         PostMergeActions.refreshIdeState(project, workDir);
-        onChanged.accept(false);
         status.accept(GitLabPlusBundle.message("conflict.started", result.session().operationBranch()));
-        openMergeDialog(project, result.session(), status, onCommitted);
+        openMergeDialog(project, result.session(), status, onPushed);
       });
     });
   }
 
   /**
    * 在写安全上下文里执行：{@code AbstractVcsHelper.showMergeDialogWithResult} 内部会刷新 VFS，
-   * 而刷新 VFS 属于模型变更，只允许发生在 write-safe context，普通 {@code invokeLater} 会抛
-   * "Write-unsafe context"。
+   * 而刷新 VFS 属于模型变更，只允许发生在 write-safe context。
+   *
+   * <p>{@code TransactionGuard.submitTransaction} 已被平台弃用，官方建议改为
+   * {@code Application.invokeLater}，并传入一个在写安全上下文里创建的 modality；
+   * 拿不准时用 {@link ModalityState#nonModal()}——它恒为 write-safe，
+   * 而 {@code any()} 恒为 write-unsafe。project 销毁后不再执行。</p>
    */
   private static void invokeWriteSafe(Project project, @NotNull Runnable action) {
-    TransactionGuard.submitTransaction(project, action);
+    ApplicationManager.getApplication().invokeLater(action, ModalityState.nonModal(),
+                                                   ignored -> project.isDisposed());
   }
 
   /**
@@ -107,7 +112,7 @@ public final class MergeConflictFlow {
   private static void openMergeDialog(Project project,
                                       MergeConflictResolver.Session session,
                                       Consumer<String> status,
-                                      Consumer<Boolean> onCommitted) {
+                                      Runnable onPushed) {
     List<VirtualFile> files = new ArrayList<>();
     for (File file : session.conflictFiles()) {
       VirtualFile vf = VfsUtil.findFileByIoFile(file, true);
@@ -146,11 +151,11 @@ public final class MergeConflictFlow {
     }
     status.accept(GitLabPlusBundle.message("conflict.resolved"));
     // 冲突已清零：直接弹提交确认（可选推送），省掉「回详情页再点完成」这一步。
-    finish(project, status, onCommitted);
+    finish(project, status, onPushed);
   }
 
   /** 提交已解决的 merge；是否推送由对话框决定（默认按方向策略）。 */
-  public static void finish(Project project, Consumer<String> status, Consumer<Boolean> onChanged) {
+  public static void finish(Project project, Consumer<String> status, Runnable onPushed) {
     MergeConflictService sessions = MergeConflictService.getInstance(project);
     MergeConflictResolver.Session session = sessions.session();
     if (session == null) {
@@ -173,22 +178,40 @@ public final class MergeConflictFlow {
     boolean push = dialog.push();
     progress(project, GitLabPlusBundle.message("conflict.finishing"), () -> {
       MergeConflictResolver.FinishResult result = MergeConflictResolver.finish(session, push);
+      // 不把仓库地址、分支名或可能携带凭据的 Git 输出写入日志。
+      LOG.info("local merge finish: iid=" + session.iid() + " direction=" + session.direction()
+          + " pushRequested=" + push + " committed=" + result.committed()
+          + " pushExit=" + (result.pushExitCode() == null ? "not-run" : result.pushExitCode())
+          + " pushed=" + result.pushed());
       invokeWriteSafe(project, () -> {
         if (result.committed()) {
           sessions.clear();
           PostMergeActions.refreshIdeState(project, session.workDir());
-          // 只有推送成功 GitLab 才会重建 merge ref 并重算可合并性，调用方据此决定是否长等。
-          onChanged.accept(result.pushed());
         }
-        status.accept(result.detail());
-        if (result.committed()) {
-          Messages.showInfoMessage(project, result.detail(), GitLabPlusBundle.message("conflict.title"));
+        reportFinish(result, status, onPushed);
+        String title = GitLabPlusBundle.message("conflict.title");
+        if (!result.committed()) {
+          Messages.showErrorDialog(project, result.detail(), title);
+        }
+        else if (result.pushFailed()) {
+          Messages.showWarningDialog(project, result.detail(), title);
         }
         else {
-          Messages.showErrorDialog(project, result.detail(), GitLabPlusBundle.message("conflict.title"));
+          Messages.showInfoMessage(project, result.detail(), title);
         }
       });
     });
+  }
+
+  /** 自动完成和菜单手动完成共用：只有 Git 确认推送成功后，才进入远端重算。 */
+  static void reportFinish(MergeConflictResolver.FinishResult result, Consumer<String> status, Runnable onPushed) {
+    if (result.pushed()) {
+      onPushed.run();
+    }
+    else {
+      // 弹窗保留完整原因；状态栏只显示首行，不展示多行 Git 输出。
+      status.accept(result.detail().lines().findFirst().orElse(""));
+    }
   }
 
   /** 中止：撤销未提交 merge 并切回原分支。 */

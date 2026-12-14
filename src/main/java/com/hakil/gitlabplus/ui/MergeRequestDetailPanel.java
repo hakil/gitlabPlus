@@ -57,9 +57,7 @@ public final class MergeRequestDetailPanel {
   private static final com.intellij.openapi.diagnostic.Logger LOG =
       com.intellij.openapi.diagnostic.Logger.getInstance(MergeRequestDetailPanel.class);
 
-  /** 普通加载的退避重试上限（1s/2s/4s）。 */
-  private static final int DEFAULT_RETRY_LIMIT = 3;
-  /** 冲突解决并推送后的重试上限（1s/2s/4s/8s/15s/15s，合计约 45 秒）。 */
+  /** 冲突状态的重试上限（1s/2s/4s/8s/15s/15s，合计约 45 秒）。 */
   private static final int CONFLICT_RETRY_LIMIT = 6;
   /** 单次退避间隔上限，防止后几次间隔无限增大。 */
   private static final int MAX_RETRY_DELAY_MS = 15_000;
@@ -107,10 +105,6 @@ public final class MergeRequestDetailPanel {
   private long generation;
   /** 可合并性计算中的退避重试次数（仅自动重试用，用户主动刷新归零）。 */
   private int retryAttempt;
-  /**
-   * 本轮最多重试几次：只有「本地解决冲突并推送」后的等待窗口才重试。
-   */
-  private int retryLimit = DEFAULT_RETRY_LIMIT;
   /**
    * 是否处于「刚解决冲突并已推送」的等待窗口。
    *
@@ -248,51 +242,50 @@ public final class MergeRequestDetailPanel {
 
   /** 用户入口：重置退避计数后加载。 */
   public void load(@Nullable String iid) {
-    retryAttempt = 0;
-    retryLimit = DEFAULT_RETRY_LIMIT;
-    awaitMergeable = false;
-    recheckOnce = false;
-    recheckUsed = false;
+    resetRetryState();
     loadInternal(iid);
   }
 
-  /**
-   * 用户主动刷新：本次加载先让服务端重算可合并性。
-   *
-   * <p>普通 {@link #load} 不重算，因为 GitLab 读的是库里的 merge_status，
-   * 后台未算完时刷多少次都是同一个旧值；只有带 {@code with_merge_status_recheck}
-   * 的 REST 请求才会逼服务端先重算。该端点是 expensive operation，所以只给
-   * 「用户点刷新」这个明确意图用。</p>
-   */
+  /** 用户主动刷新时先请求 GitLab 重新检查可合并性。 */
   public void refresh(@Nullable String iid) {
-    retryAttempt = 0;
-    retryLimit = DEFAULT_RETRY_LIMIT;
-    awaitMergeable = false;
+    resetRetryState();
     recheckOnce = true;
     recheckUsed = true;
     loadInternal(iid);
   }
 
-  /**
-   * 冲突解决后的刷新：已推送时才进入长等待窗口。
-   *
-   * <p>未推送时 GitLab 侧数据根本没变，长等只会白白发出请求，所以只刷新一次
-   * 并明确提示原因。</p>
-   */
-  private void loadAfterConflict(@Nullable String targetIid, boolean pushed) {
-    if (targetIid == null || targetIid.isBlank()) {
-      return;
-    }
-    if (!pushed) {
-      showStatus(GitLabPlusBundle.message("conflict.notPushed"));
-      load(targetIid);
-      return;
-    }
+  private void resetRetryState() {
     retryAttempt = 0;
-    retryLimit = CONFLICT_RETRY_LIMIT;
-    awaitMergeable = true;
+    awaitMergeable = false;
+    recheckOnce = false;
     recheckUsed = false;
-    loadInternal(targetIid);
+  }
+
+  /** 只处理发起操作的项目和 MR；异步完成时用户可能已经切换了选中行。 */
+  record ConflictTarget(String projectPath, String iid) {
+    boolean matches(String currentPath, @Nullable String currentIid) {
+      return projectPath.equals(currentPath) && iid.equals(currentIid);
+    }
+  }
+
+  private void showConflictStatus(ConflictTarget target, String message) {
+    if (!target.matches(projectPathSupplier.get(), iid)) {
+      return;
+    }
+    // 打开冲突 MR 时可能已有静默重试在途，不能让旧响应把本地结果覆盖成「就绪」。
+    cancelRetry();
+    generation++;
+    resetRetryState();
+    setBusy(false, message);
+  }
+
+  private void loadAfterPush(ConflictTarget target) {
+    if (!target.matches(projectPathSupplier.get(), iid)) {
+      return;
+    }
+    resetRetryState();
+    awaitMergeable = true;
+    loadInternal(target.iid());
   }
 
   /**
@@ -326,10 +319,11 @@ public final class MergeRequestDetailPanel {
     setBusy(true, GitLabPlusBundle.message("status.loading", GitLabPlusBundle.message("noun.details")));
     // 在 EDT 读取后传入后台：界面状态不应在后台线程读。
     boolean recheck = awaitMergeable || recheckOnce;
-    recheckOnce = false;    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+    recheckOnce = false;
+    ApplicationManager.getApplication().executeOnPooledThread(() -> {
       try {
         if (recheck) {
-          // 先让服务端重算：GraphQL 读的是库里的 merge_status，不重算就一直是旧值。
+          // 请求重新检查后仍可能读到旧结论，可合并性以随后返回的详情为准。
           MergeRequestApi.MergeState state = service.recheckMergeability(path, iid);
           LOG.info("mergeability recheck: iid=" + iid + " state=" + state);
         }
@@ -392,12 +386,7 @@ public final class MergeRequestDetailPanel {
     });
   }
 
-  /** 可合并性仍在计算时退避重取。
-   *
-   * <p>普通加载只对 CHECKING/UNCHECKED 重试（1s/2s/4s）；冲突解决并推送后进入
-   * 长等待窗口，旧的 CONFLICT 也当过期重取（1s/2s/4s/8s/15s/15s，合计约 45 秒），
-   * 因为 push 后 GitLab 重建 merge ref 有延迟，期间会继续返回上一次的结论。</p>
-   */
+  /** 已推送或打开仍有冲突的 MR 时，有界重试可能变化的结论。 */
   private void scheduleRetryIfPending(MergeRequestDetails details) {
     // 两类场景需要退避重试：
     // ① 本地刚解决冲突并推送（awaitMergeable）—— 会显示等待进度；
@@ -411,7 +400,7 @@ public final class MergeRequestDetailPanel {
       awaitMergeable = false;
       return;
     }
-    int limit = awaitMergeable ? retryLimit : CONFLICT_RETRY_LIMIT;
+    int limit = CONFLICT_RETRY_LIMIT;
     if (retryAttempt >= limit) {
       if (awaitMergeable) {
         statusLabel.setText(GitLabPlusBundle.message("detail.mergeability.gaveUp"));
@@ -429,6 +418,9 @@ public final class MergeRequestDetailPanel {
           retryAttempt, limit));
     }
     retryTimer = new javax.swing.Timer(delay, e -> {
+      if (e.getSource() != retryTimer) {
+        return;
+      }
       cancelRetry();
       if (details.iid.equals(this.iid)) {
         // 每次重试都要求服务端先重算：普通查询读的是库里已算好的值，
@@ -628,17 +620,19 @@ public final class MergeRequestDetailPanel {
                                  GitLabPlusBundle.message("conflict.title"));
       return;
     }
+    ConflictTarget target = new ConflictTarget(path, details.iid);
     java.io.File workDir = BranchLister.workDirFor(project, path);
-    MergeConflictFlow.start(project, details, workDir, path, this::showStatus,
-                            pushed -> reloadDetails(details.iid),
-                            // 自动提交与手动提交必须同一条刷新路径：只有 loadAfterConflict
-                            // 会进入 awaitMergeable 窗口（recheck + 退避重试），
-                            // 普通 reloadDetails 不会，于是“解决完冲突但界面还说不可以合并”。
-                            pushed -> loadAfterConflict(details.iid, pushed));
+    MergeConflictFlow.start(project, details, workDir, path,
+        text -> showConflictStatus(target, text), () -> loadAfterPush(target));
   }
 
   private void finishLocalConflict() {
-    MergeConflictFlow.finish(project, this::showStatus, pushed -> loadAfterConflict(iid, pushed));
+    String path = projectPathSupplier.get();
+    if (path == null || path.isBlank() || iid == null) {
+      return;
+    }
+    ConflictTarget target = new ConflictTarget(path, iid);
+    MergeConflictFlow.finish(project, text -> showConflictStatus(target, text), () -> loadAfterPush(target));
   }
 
   private void abortLocalConflict() {
