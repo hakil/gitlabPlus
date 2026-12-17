@@ -107,7 +107,7 @@ class MergeConflictFlowTest {
     var session = new MergeConflictResolver.Session(repo.toFile(), "114", MergeDirection.TARGET_INTO_SOURCE,
         "feature", "feature", "feature", "target", "origin", "feature",
         "refs/gitlabplus/merge-requests/114/head", "refs/gitlabplus/merge-requests/114/target",
-        List.of(file.toFile()), List.of("file.txt"));
+        List.of(file.toFile()), List.of("file.txt"), List.of());
     Files.writeString(file, "resolved\n");
     git(repo, "add", "file.txt");
     var result = MergeConflictResolver.finish(session, push);

@@ -52,11 +52,18 @@ class MergeConflictResolverTest extends SuiteTestSupport {
       Files.writeString(repo.toPath().resolve("file.txt"), "feature\n");
       run(repo, "commit", "-am", "feature change");
 
-      Files.writeString(repo.toPath().resolve("untracked.txt"), "u\n");
+      Files.writeString(repo.toPath().resolve("file.txt"), "dirty\n");
       MergeConflictResolver.StartResult dirty = MergeConflictResolver.start(repo, "group/proj",
           "group/proj", "1", "feature", "dev", MergeDirection.TARGET_INTO_SOURCE);
-      TestAssert.eq("脏工作区被拒绝", false, dirty.started());
+      TestAssert.eq("已跟踪文件有修改时被拒绝", false, dirty.started());
       TestAssert.eq("脏工作区提示不提 stash", true, dirty.failure().contains("stash"));
+      run(repo, "checkout", "--", "file.txt");
+
+      // 未跟踪文件不再当作脏：走到 remote 检查才算通过这一步
+      Files.writeString(repo.toPath().resolve("untracked.txt"), "u\n");
+      MergeConflictResolver.StartResult untracked = MergeConflictResolver.start(repo, "group/proj",
+          "group/proj", "1", "feature", "dev", MergeDirection.TARGET_INTO_SOURCE);
+      TestAssert.eq("未跟踪文件不拦 start", true, untracked.failure().contains("remote"));
       Files.deleteIfExists(repo.toPath().resolve("untracked.txt"));
 
       MergeConflictResolver.StartResult badIid = MergeConflictResolver.start(repo, "group/proj",
@@ -77,10 +84,12 @@ class MergeConflictResolverTest extends SuiteTestSupport {
       TestAssert.eq("冲突文件被识别", 1,
                     MergeConflictResolver.conflictedFiles(repo).size());
 
+      // 开始前就存在的未跟踪文件不算 merge 之外的新增改动
+      Files.writeString(repo.toPath().resolve("untracked.txt"), "u\n");
       MergeConflictResolver.Session session = new MergeConflictResolver.Session(repo, "1",
           MergeDirection.TARGET_INTO_SOURCE, "main", "feature", "feature", "dev",
           "origin", "feature", "refs/gitlabplus/mr/1/head", "refs/gitlabplus/mr/1/target",
-          MergeConflictResolver.conflictedFiles(repo), List.of("file.txt"));
+          MergeConflictResolver.conflictedFiles(repo), List.of("file.txt"), List.of("untracked.txt"));
 
       MergeConflictResolver.FinishResult blocked = MergeConflictResolver.finish(session, false);
       TestAssert.eq("仍有冲突时不提交", false, blocked.committed());
@@ -93,11 +102,13 @@ class MergeConflictResolverTest extends SuiteTestSupport {
           new MergeConflictResolver.Session(repo, "1", MergeDirection.TARGET_INTO_SOURCE,
               "main", "feature", "feature", "dev", "origin", "feature",
               "refs/gitlabplus/mr/1/head", "refs/gitlabplus/mr/1/target",
-              MergeConflictResolver.conflictedFiles(repo), List.of("other.txt")), false);
+              MergeConflictResolver.conflictedFiles(repo), List.of("other.txt"), List.of()), false);
       TestAssert.eq("存在 merge 外改动时拒绝提交", false, extra.committed());
 
       MergeConflictResolver.FinishResult done = MergeConflictResolver.finish(session, false);
       TestAssert.eq("解决后可提交", true, done.committed());
+      TestAssert.eq("未跟踪文件原地保留", true, Files.exists(repo.toPath().resolve("untracked.txt")));
+      Files.deleteIfExists(repo.toPath().resolve("untracked.txt"));
       TestAssert.eq("未勾选推送则不推送", false, done.pushed());
       TestAssert.eq("提交后 MERGE_HEAD 消失", false, hasMergeHead(repo));
       TestAssert.eq("提交信息为 merge 提交", true, lastCommitMessage(repo).contains("Merge"));
@@ -118,7 +129,7 @@ class MergeConflictResolverTest extends SuiteTestSupport {
       MergeConflictResolver.Session toAbort = new MergeConflictResolver.Session(repo, "2",
           MergeDirection.TARGET_INTO_SOURCE, "main", "feature", "feature", "main",
           "origin", "feature", "refs/gitlabplus/mr/2/head", "refs/gitlabplus/mr/2/target",
-          MergeConflictResolver.conflictedFiles(repo), List.of("b.txt"));
+          MergeConflictResolver.conflictedFiles(repo), List.of("b.txt"), List.of());
       String abortDetail = MergeConflictResolver.abort(toAbort);
       TestAssert.eq("中止后 MERGE_HEAD 消失", false, hasMergeHead(repo));
       TestAssert.eq("中止后切回原分支", "main", currentBranch(repo));

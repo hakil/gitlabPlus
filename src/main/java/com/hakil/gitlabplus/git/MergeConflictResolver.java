@@ -11,8 +11,12 @@ import java.util.List;
 /**
  * 本地处理 GitLab MR 冲突的 Git 状态机。IDEA 原生 merge dialog 由 UI 层打开。
  *
- * <p>安全边界：工作区必须干净；只对与远端一致的本地分支做 merge；
+ * <p>安全边界：已跟踪文件必须干净；只对与远端一致的本地分支做 merge；
  * 绝不 reset / force push / 自动 stash；merge 失败或没有冲突时恢复原分支。</p>
+ *
+ * <p>未跟踪文件不阻止开始（同 {@link PostMergeActions#isDirty}）：git 在切换/合并
+ * 遇到会被覆盖的未跟踪文件时自己会拒绝，不会静默覆盖；开始前把它们记进会话，
+ * 提交/中止时的「merge 之外改动」检查不把这些本来就存在的文件算进去。</p>
  */
 public final class MergeConflictResolver {
 
@@ -32,7 +36,8 @@ public final class MergeConflictResolver {
                         String mergeHeadRef,
                         String targetHeadRef,
                         List<File> conflictFiles,
-                        List<String> mergePaths) {
+                        List<String> mergePaths,
+                        List<String> untrackedBefore) {
   }
 
   public record StartResult(Session session, String failure) {
@@ -83,7 +88,8 @@ public final class MergeConflictResolver {
         ? MergeDirection.TARGET_INTO_SOURCE : direction;
     String sourceOwner = sourceProject == null || sourceProject.isBlank() ? targetProject : sourceProject;
 
-    GitProcess.Result status = GitProcess.run(workDir, 30, "status", "--porcelain=v1", "--untracked-files=all");
+    // 只看已跟踪文件：未跟踪文件切分支/merge 时 git 会保留，遇到冲突会自己拒绝。
+    GitProcess.Result status = GitProcess.run(workDir, 30, "status", "--porcelain=v1", "--untracked-files=no");
     if (!status.ok()) {
       return failure(GitLabPlusBundle.message("conflict.err.statusFailed", status.combined()));
     }
@@ -173,7 +179,8 @@ public final class MergeConflictResolver {
 
     Session session = new Session(workDir, iid, selectedDirection, originalBranch, operationBranch,
         sourceBranch, targetBranch, pushRemote, operationBranch, mergeHeadRef, targetHeadRef,
-        conflictFiles, changedPaths(workDir, "diff", "--name-only", "-z", "HEAD"));
+        conflictFiles, changedPaths(workDir, "diff", "--name-only", "-z", "HEAD"),
+        changedPaths(workDir, "ls-files", "--others", "--exclude-standard", "-z"));
     return new StartResult(session, "");
   }
 
@@ -271,7 +278,12 @@ public final class MergeConflictResolver {
 
   private static boolean hasExtraPaths(Session session, PathListing tracked, PathListing untracked) {
     List<String> changed = new ArrayList<>(tracked.paths());
-    changed.addAll(untracked.paths());
+    for (String path : untracked.paths()) {
+      // 开始前就存在的未跟踪文件不是本次 merge 产生的改动，不参与检查。
+      if (!session.untrackedBefore().contains(path)) {
+        changed.add(path);
+      }
+    }
     return changed.stream().anyMatch(path -> !session.mergePaths().contains(path));
   }
 
