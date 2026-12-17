@@ -93,6 +93,17 @@ public final class MergeabilityStatus {
     return "MERGEABLE".equals(normalized(raw));
   }
 
+  /**
+   * 实际能否合并：以 detailedMergeStatus 为准，老服务端没有该字段时才回退布尔值。
+   *
+   * <p>实测日志出现过 {@code mergeable=false} 但 {@code detailed=MERGEABLE} 的同一次响应
+   * （新建 MR 后立刻查询）：布尔来自库里滞后的 merge_status，detailed 是现算的结论。
+   * 只要服务端给了 detailed，就只看它——{@code MERGEABLE} 之外一律不可合并。</p>
+   */
+  public static boolean effectiveMergeable(String detailed, boolean mergeableFallback) {
+    return normalized(detailed) == null ? mergeableFallback : isMergeable(detailed);
+  }
+
   /** i18n key，如 {@code mergeability.status.checking}；raw 为空时返回 null。 */
   public static String resourceKey(String raw) {
     if (raw == null || raw.trim().isEmpty()) {

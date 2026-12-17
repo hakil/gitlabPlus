@@ -76,6 +76,28 @@ class MergeabilityStatusTest extends SuiteTestSupport {
                       MergeabilityStatus.knownValues().contains("BROKEN_STATUS"));
   }
 
+  /**
+   * 2026-12-17 实测：新建 MR 后立即查询，同一次响应出现 mergeable=false 但 detailed=MERGEABLE，
+   * 十秒后布尔才变 true。以 detailed 为准后，这种滞后快照不再误显示「否」、也不再拦合并。
+   */
+  @Test
+  void effectiveMergeablePrefersDetailedStatus() {
+    TestAssert.eq("detailed MERGEABLE 胜过滞后的 false 布尔", true,
+                  MergeabilityStatus.effectiveMergeable("MERGEABLE", false));
+    TestAssert.eq("detailed 小写带空白同样处理", true,
+                  MergeabilityStatus.effectiveMergeable(" mergeable ", false));
+    TestAssert.eq("布尔 true 但 detailed 还没算完时按 detailed", false,
+                  MergeabilityStatus.effectiveMergeable("CHECKING", true));
+    TestAssert.eq("布尔 true 但 detailed 有冲突时按 detailed", false,
+                  MergeabilityStatus.effectiveMergeable("CONFLICT", true));
+    TestAssert.eq("布尔 true 但 detailed=CI_MUST_PASS 按 detailed", false,
+                  MergeabilityStatus.effectiveMergeable("CI_MUST_PASS", true));
+    TestAssert.eq("老服务端无 detailed 回退布尔 true", true,
+                  MergeabilityStatus.effectiveMergeable("", true));
+    TestAssert.eq("老服务端无 detailed 回退布尔 false", false,
+                  MergeabilityStatus.effectiveMergeable(null, false));
+  }
+
   @Test
   void keysAndDisplay() {
     TestAssert.eq("i18n key", "mergeability.status.checking", MergeabilityStatus.resourceKey("CHECKING"));

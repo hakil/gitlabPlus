@@ -386,14 +386,18 @@ public final class MergeRequestDetailPanel {
     });
   }
 
-  /** 已推送或打开仍有冲突的 MR 时，有界重试可能变化的结论。 */
+  /**
+   * 结论还可能变时静默退避重取。
+   *
+   * <p>重试场景：本地刚解决冲突并推送（awaitMergeable，会显示等待进度）、服务端说仍有冲突、
+   * 或者服务端报告还没算完（CHECKING / UNCHECKED / PREPARING / BROKEN_STATUS）。
+   * 新建 MR 首次查询就是 CHECKING，不重试会一直停在「否」直到手动刷新。
+   * 结论已确定（CI 未过、未批准、草稿）时不重试，也不出现等待描述。</p>
+   */
   private void scheduleRetryIfPending(MergeRequestDetails details) {
-    // 两类场景需要退避重试：
-    // ① 本地刚解决冲突并推送（awaitMergeable）—— 会显示等待进度；
-    // ② 服务端说仍有冲突但结论是 BROKEN_STATUS 这类陈旧态 —— 静默重试，不占状态栏。
-    // 其它情况（如刚创建 MR 的 CHECKING、CI 未过）一律不重试，不出现任何等待描述。
     boolean conflicted = details.conflicts;
-    if (!awaitMergeable && !conflicted) {
+    boolean unsettled = MergeabilityStatus.isUnsettled(details.detailedMergeStatus);
+    if (!awaitMergeable && !conflicted && !unsettled) {
       return;
     }
     if (!MergeabilityStatus.mayChangeAfterConflictFix(details.detailedMergeStatus)) {
@@ -481,7 +485,7 @@ public final class MergeRequestDetailPanel {
     row(sb, GitLabPlusBundle.message("detail.label.approvedBy"), join(d.approvedBy));
     row(sb, GitLabPlusBundle.message("detail.label.labels"), join(d.labels));
     row(sb, "CI", d.pipelineStatus);
-    row(sb, GitLabPlusBundle.message("detail.label.mergeable"), mergeableText(d));
+    row(sb, GitLabPlusBundle.message("detail.label.mergeable"), mergeabilityText(d));
     row(sb, GitLabPlusBundle.message("detail.label.draft"), d.draft ? GitLabPlusBundle.message("detail.value.yes") : GitLabPlusBundle.message("detail.value.no"));
     row(sb, GitLabPlusBundle.message("detail.label.squash"), squashText(d));
     row(sb, GitLabPlusBundle.message("detail.label.created"), d.createdAt);
@@ -675,7 +679,7 @@ public final class MergeRequestDetailPanel {
     if (details.conflicts) {
       return GitLabPlusBundle.message("detail.block.conflict");
     }
-    if (!details.mergeable) {
+    if (!MergeabilityStatus.effectiveMergeable(details.detailedMergeStatus, details.mergeable)) {
       return GitLabPlusBundle.message("detail.block.notMergeable");
     }
     if (squash && details.squashReadOnly && !details.squashOnMerge) {

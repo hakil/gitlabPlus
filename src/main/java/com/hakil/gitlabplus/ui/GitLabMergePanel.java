@@ -7,6 +7,7 @@ import com.hakil.gitlabplus.git.PostMergeActions;
 import com.hakil.gitlabplus.git.GitProjectResolver;
 import com.hakil.gitlabplus.git.IdeGitLogSync;
 import com.hakil.gitlabplus.i18n.GitLabPlusBundle;
+import com.hakil.gitlabplus.model.MergeabilityStatus;
 import com.hakil.gitlabplus.model.ProjectSelection;
 import com.hakil.gitlabplus.git.GitRefresher;
 import com.hakil.gitlabplus.model.MergeRequestFilter;
@@ -102,7 +103,7 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
     this.detailPanel = new MergeRequestDetailPanel(project, this::service, this::currentProjectPath,
                                                    () -> reload(false),
                                                    details -> tableModel.updateMergeable(details.iid,
-                                                                                       details.mergeable));
+                                                       MergeabilityStatus.effectiveMergeable(details.detailedMergeStatus, details.mergeable)));
     buildUi();
     prefillFromSettings();
     initializing = false;
@@ -643,7 +644,8 @@ public final class GitLabMergePanel implements com.intellij.openapi.Disposable {
         try {
           MergeRequestApi.MergeState state = service.recheckMergeability(projectPath, info.iid);
           if (state != null) {
-            UIUtil.invokeLaterIfNeeded(() -> tableModel.updateMergeable(info.iid, state.mergeable()));
+            UIUtil.invokeLaterIfNeeded(() -> tableModel.updateMergeable(info.iid,
+                MergeabilityStatus.effectiveMergeable(state.detailed(), state.mergeable())));
             LOG.info("list mergeability recheck: iid=" + info.iid + " state=" + state);
           }
         }
