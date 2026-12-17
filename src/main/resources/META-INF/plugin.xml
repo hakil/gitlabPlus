@@ -2,10 +2,16 @@
 <idea-plugin>
   <id>com.hakil.gitlabplus</id>
   <name>GitLab+ Merge Tool</name>
-  <version>0.5.1</version>
+  <version>0.5.2</version>
   <vendor url="https://github.com/hakil/GitLabPlus" email="hakil@vip.qq.com">caidailian</vendor>
 
   <change-notes><![CDATA[
+    <h3>0.5.2</h3>
+    <ul>
+      <li>修复：新建 merge request 后可合并状态不再停在「否」——GitLab 仍在计算（CHECKING / UNCHECKED / PREPARING）时自动后台静默重查并退避重试，无需手动刷新</li>
+      <li>修复：mergeable 布尔与 detailedMergeStatus 不一致时以 detailedMergeStatus 为准，概览不再误显示「否」、合并按钮不再被误拦</li>
+      <li>修复：本地解决冲突不再因工作区存在未跟踪文件而被拒绝；开始前已有的未跟踪文件在提交或中止时不计为 merge 之外的改动</li>
+    </ul>
     <h3>0.5.1</h3>
     <ul>
       <li>修复：本地解决冲突后，仅在推送成功时自动刷新 MR 可合并状态。仅本地提交或推送失败时保留提示，失败时显示 Git 返回的原因。</li>

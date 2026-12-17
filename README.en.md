@@ -6,13 +6,13 @@ An IntelliJ IDEA plugin for browsing GitLab merge requests, reading details and 
 
 | Item | Value |
 | --- | --- |
-| Source version | 0.5.1 |
+| Source version | 0.5.2 |
 | Plugin ID | `com.hakil.gitlabplus` |
 | Marketplace | `plugins.jetbrains.com/plugin/36206-gitlab-merge-tool` |
 | Target IDE | IntelliJ IDEA 2026.2 or newer (`since-build=262`) |
 | Language and build | Java 25, Gradle + IntelliJ Platform Gradle Plugin 2.x |
 | Required modules | `com.intellij.modules.platform`, `Git4Idea` |
-| Self-test | 37 test classes / 77 cases, runs offline |
+| Self-test | 37 test classes / 78 cases, runs offline |
 
 ## Getting started
 
@@ -52,11 +52,11 @@ Mergeability is computed asynchronously on the GitLab side, so the API can repor
 
 | Result | How it looks | What the plugin does |
 | --- | --- | --- |
-| In progress | `detailedMergeStatus` is `CHECKING` / `UNCHECKED` / `PREPARING` | Overview shows "calculating..." |
-| Needs a recheck | `BROKEN_STATUS` | If conflicts remain or the resolution was just pushed, retry after 1, 2, 4, 8, 15 and 15 seconds |
+| In progress | `detailedMergeStatus` is `CHECKING` / `UNCHECKED` / `PREPARING` | Overview shows "calculating..."; silent retries run in the background |
+| Needs a recheck | `BROKEN_STATUS` | Retry after 1, 2, 4, 8, 15 and 15 seconds while conflicts remain, after a push, or while the status is unsettled |
 | Final | `MERGEABLE` / `CI_MUST_PASS` / `NOT_APPROVED` and friends | Shown as-is, no recalculation |
 
-Opening an MR that still has conflicts triggers a silent background check. After the plugin pushes a resolution, the status bar shows retry progress if GitLab has not yet returned a stable result. A successful push does not guarantee that the MR can be merged.
+Opening an MR that still has conflicts, or a newly created MR whose status is still being calculated, triggers silent background retries until a result arrives. After the plugin pushes a resolution, the status bar shows retry progress if GitLab has not yet returned a stable result. A successful push does not guarantee that the MR can be merged.
 
 Refresh details asks GitLab to recheck mergeability. The plugin displays the result from the MR details.
 
@@ -106,13 +106,13 @@ Refresh details asks GitLab to recheck mergeability. The plugin displays the res
 ### Resolving conflicts locally
 
 - Entry: `More ▾ → Resolve conflicts locally` in the detail view; enabled only when the MR is open and has conflicts
-- Preconditions: clean working tree, local branch matching the commit on GitLab, and a remote pointing at both the target and the source project
+- Preconditions: no uncommitted changes to tracked files (untracked files do not block), local branch matching the commit on GitLab, and a remote pointing at both the target and the source project
 - Direction: `target into source` (default) or `source into target`, configured in settings
 - Flow: `git fetch` the MR ref and target branch → check out the branch to work on → `git merge --no-commit` → open the IDE's native three-pane merge tool
 - When all conflicts are resolved, confirm the commit. Push is selected by default for target into source and cleared for source into target. You can change it in the dialog.
 - A successful push refreshes mergeability for the current MR. If you commit locally only or the push fails, the status message stays visible and the plugin does not retry the push. A warning shows the Git error if the push fails.
 - Abort: `git merge --abort` and switch back to the original branch; committed history is never rewritten
-- Never runs `reset`, never force pushes, never stashes; refuses to start on a dirty working tree
+- Never runs `reset`, never force pushes, never stashes; refuses to start when tracked files have uncommitted changes
 - Fork setups need a remote for the source project; when none is found the plugin reports it instead of guessing
 
 ### Self-check
@@ -195,7 +195,7 @@ The token is read from `intellijPlatformPublishingToken`, which may live in the 
 .\gradlew.bat test
 ```
 
-37 test classes / 77 cases, using JUnit 5. Conflict resolution tests use local Git repositories to verify the remote commit and refresh behaviour for local-only commits, rejected pushes and successful pushes.
+37 test classes / 78 cases, using JUnit 5. Conflict resolution tests use local Git repositories to verify the remote commit and refresh behaviour for local-only commits, rejected pushes and successful pushes.
 
 Coverage: diff parsing and position building, discussion parsing, pipeline state and role, merge direction and the conflict state machine (including real git repositories with conflicts and aborts), branch ordering and push decisions (including non-fast-forward rejection), template rendering, Markdown rendering, ANSI stripping, log truncation and colouring, viewed-index eviction, remote URL parsing, capability trimming, mergeability classification and recheck parameters, status colour classification, bundle key parity and exact Locale matching, and component-level behaviour of the branch picker (filtering, arrow-key selection without changing the text, Enter to complete then submit, non-ASCII input not swallowing the original text).
 
@@ -303,6 +303,7 @@ Report issues and suggestions at `github.com/hakil/GitLabPlus/issues`. Include t
 
 | Version | Content |
 | --- | --- |
+| 0.5.2 | Silent background retries while a newly created MR is still being checked; mergeability decided by `detailedMergeStatus`; untracked files no longer block local conflict resolution |
 | 0.5.1 | Distinguish local commits from failed and successful pushes after conflict resolution. Refresh mergeability only after a successful push, supply a progress indicator for post-merge fetches and replace the deprecated scheduling API. |
 | 0.5.0 | Resolve conflicts locally (IDE native three-pane merge, commit right after); configurable merge direction; full Chinese/English UI; mergeability recognises `broken_status` and recalculates automatically |
 | 0.4.0 | Switch to the target branch after creating an MR; sync the Git Log repository filter on project switch; distinguish `checking` mergeability with backoff; write detail results back to the list |
